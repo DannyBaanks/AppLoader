@@ -1,8 +1,20 @@
 import SwiftUI
+import UIKit
 import iLoaderIOSCore
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        BackgroundRenewalManager.shared.registerHandlers()
+        return true
+    }
+}
 
 @main
 struct iLoaderIOSApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var vm = AppViewModel()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -11,7 +23,7 @@ struct iLoaderIOSApp: App {
             RootTabView()
                 .environmentObject(vm)
                 .onAppear {
-                    BackgroundRenewalManager.shared.register(viewModel: vm)
+                    BackgroundRenewalManager.shared.attach(viewModel: vm)
                 }
                 .onChange(of: scenePhase) { newPhase in
                     switch newPhase {

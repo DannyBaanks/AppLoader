@@ -3,7 +3,8 @@ import Foundation
 import iLoaderIOSCore
 
 /// Coordina tareas oportunistas de iOS (`BGAppRefreshTask` y `BGProcessingTask`).
-/// iOS controla cuándo y si se ejecutan estas tareas; nunca se promete periodicidad garantizada.
+/// iOS exige registrar los handlers durante `didFinishLaunchingWithOptions` (antes de que
+/// termine el arranque); nunca promete ejecución periódica garantizada.
 final class BackgroundRenewalManager {
     static let shared = BackgroundRenewalManager()
 
@@ -15,8 +16,8 @@ final class BackgroundRenewalManager {
 
     private init() {}
 
-    func register(viewModel: AppViewModel) {
-        self.viewModel = viewModel
+    /// Debe llamarse únicamente dentro de `UIApplicationDelegate.application(_:didFinishLaunchingWithOptions:)`.
+    func registerHandlers() {
         guard !registered else { return }
         registered = true
 
@@ -37,7 +38,12 @@ final class BackgroundRenewalManager {
         }
     }
 
+    func attach(viewModel: AppViewModel) {
+        self.viewModel = viewModel
+    }
+
     func scheduleNextIfNeeded(apps: [InstalledAppRecord], settings: RenewalSettings) {
+        guard registered else { return }
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskID)
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.processingTaskID)
 

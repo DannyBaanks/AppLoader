@@ -859,12 +859,11 @@ final class AppViewModel: ObservableObject {
             }
 
             // 4. Verificar sesión Apple ID (o reautenticación silenciosa desde Keychain sin auto-revoke)
-            let authResult = await MainActor.run {
+            await MainActor.run {
                 self.isBusy = true
                 self.progressValue = 0.04
                 self.progressStage = "Verificando sesión y conectividad…"
             }
-            _ = authResult
 
             if let reason = await self.ensureAuthenticatedForRenewal(allowInteractive2FA: allowInteractive2FA) {
                 await MainActor.run {

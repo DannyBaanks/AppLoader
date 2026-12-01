@@ -1,0 +1,158 @@
+import SwiftUI
+import iLoaderIOSCore
+
+@main
+struct iLoaderIOSApp: App {
+    @StateObject private var vm = AppViewModel()
+
+    var body: some Scene {
+        WindowGroup {
+            RootTabView()
+                .environmentObject(vm)
+        }
+    }
+}
+
+struct RootTabView: View {
+    @EnvironmentObject private var vm: AppViewModel
+    @State private var selectedTab = 0
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            TabView(selection: $selectedTab) {
+                AppsTabView(switchToInstall: { selectedTab = 1 })
+                    .tabItem {
+                        Label("Apps", systemImage: "square.grid.2x2.fill")
+                    }
+                    .tag(0)
+
+                InstallTabView()
+                    .tabItem {
+                        Label("Instalar", systemImage: "arrow.down.app.fill")
+                    }
+                    .tag(1)
+
+                AccountTabView()
+                    .tabItem {
+                        Label("Cuenta", systemImage: "person.crop.circle.fill")
+                    }
+                    .tag(2)
+
+                SettingsTabView()
+                    .tabItem {
+                        Label("Ajustes", systemImage: "gearshape.fill")
+                    }
+                    .tag(3)
+            }
+
+            if vm.isBusy {
+                VStack(spacing: 8) {
+                    ProgressView(value: Double(max(0.05, min(1.0, vm.progressValue))))
+                        .progressViewStyle(.linear)
+                    HStack {
+                        ProgressView()
+                            .scaleEffect(0.8)
+                        Text(vm.progressStage.isEmpty ? "Procesando…" : vm.progressStage)
+                            .font(.footnote.weight(.medium))
+                            .lineLimit(2)
+                        Spacer()
+                        Text("\(Int(vm.progressValue * 100))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .padding(14)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 60)
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+            }
+        }
+        .sheet(item: $vm.twoFactorPrompt) { prompt in
+            TwoFactorSheetView(prompt: prompt) {
+                vm.twoFactorPrompt = nil
+            }
+            .interactiveDismissDisabled()
+        }
+        .alert(
+            "Error",
+            isPresented: Binding(
+                get: { vm.errorMessage != nil },
+                set: { if !$0 { vm.errorMessage = nil } }
+            )
+        ) {
+            Button("Aceptar", role: .cancel) { vm.errorMessage = nil }
+        } message: {
+            Text(vm.errorMessage ?? "")
+        }
+        .alert(
+            "Listo",
+            isPresented: Binding(
+                get: { vm.statusMessage != nil },
+                set: { if !$0 { vm.statusMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { vm.statusMessage = nil }
+        } message: {
+            Text(vm.statusMessage ?? "")
+        }
+    }
+}
+
+struct TwoFactorSheetView: View {
+    let prompt: PendingTwoFactorPrompt
+    let dismissSheet: () -> Void
+
+    @State private var code: String = ""
+    @State private var validationError: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Apple requiere el código de verificación de 6 dígitos enviado a tus dispositivos de confianza o por SMS.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                Section("Código de verificación") {
+                    TextField("123456", text: $code)
+                        .keyboardType(.numberPad)
+                        .font(.title2.monospacedDigit().weight(.semibold))
+                        .multilineTextAlignment(.center)
+                    if let err = validationError {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
+                }
+            }
+            .navigationTitle("Verificación 2FA")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") {
+                        prompt.resolve(nil)
+                        dismissSheet()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enviar") {
+                        do {
+                            let clean = try Validators.sanitizeTwoFactorCode(code)
+                            prompt.resolve(clean)
+                            dismissSheet()
+                        } catch {
+                            validationError = error.localizedDescription
+                        }
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}

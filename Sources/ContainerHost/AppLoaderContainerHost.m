@@ -239,6 +239,7 @@ void al_run_liveprocess_security_audit(
 @property(nonatomic, strong) _UISceneHostingController *hostingController API_AVAILABLE(ios(17.0));
 @property(nonatomic, assign) BOOL cleanupCalled;
 @property(nonatomic, assign) BOOL launched;
+@property(nonatomic, assign) BOOL reportedError;
 - (void)terminateGuest;
 @end
 
@@ -331,12 +332,15 @@ void al_run_liveprocess_security_audit(
 
     __weak typeof(self) weakSelf = self;
     [self.extension setRequestCancellationBlock:^(NSUUID *uuid, NSError *error) {
+        weakSelf.reportedError = YES;
         [weakSelf cleanupScene];
         [weakSelf emitEvent:1 pid:0 message:error.localizedDescription ?: @"El proceso invitado se detuvo."];
     }];
     [self.extension setRequestInterruptionBlock:^(NSUUID *uuid) {
         [weakSelf cleanupScene];
-        [weakSelf emitEvent:2 pid:0 message:@"Aplicación contenida cerrada."];
+        if (!weakSelf.reportedError) {
+            [weakSelf emitEvent:1 pid:0 message:@"El proceso invitado LiveProcess se cerró inesperadamente al arrancar. Verifica el diagnóstico LC-04 (JIT-less) y el perfil de firma."];
+        }
     }];
 
     [self.extension beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *identifier) {
@@ -502,6 +506,7 @@ void al_run_liveprocess_security_audit(
 }
 
 - (void)terminateGuest {
+    self.reportedError = YES;
     if (self.extension && self.pid > 0 && getpgid(self.pid) > 0) {
         [self.extension _kill:SIGTERM];
         NSExtension *ext = self.extension;

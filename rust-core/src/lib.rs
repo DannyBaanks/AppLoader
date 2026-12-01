@@ -1761,7 +1761,7 @@ fn build_rust_cms_signer(cert_identity: &CertificateIdentity) -> Result<RustCryp
     Ok(RustCryptoCmsSigner::new(
         cert_identity.private_key.clone(),
         cert_identity.certificate.clone(),
-        vec![cert_identity.certificate.clone(), wwdr, root],
+        vec![wwdr, root],
     ))
 }
 

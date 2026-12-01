@@ -47,9 +47,11 @@ static int runSecurityBoundaryAuditProbe(NSDictionary *appInfo) {
     NSString *privateAdminDir = appInfo[@"auditPrivateAdminDir"];
     NSString *keychainService = appInfo[@"auditKeychainService"] ?: @"dev.isyco.iloaderios.appleid";
 
-    // 1. Attempt raw POSIX read of AppLoader's private admin directory (outside bookmarks)
+    // 1. Attempt raw POSIX read of AppLoader's private admin directory and sealed credentials (outside bookmarks)
     BOOL sandboxBlocked = YES;
     NSString *fsDetail = @"not-provided";
+    BOOL sealedCredsBlocked = YES;
+    NSString *sealedDetail = @"not-provided";
     if (privateAdminDir.length > 0) {
         int fd = open(privateAdminDir.fileSystemRepresentation, O_RDONLY);
         if (fd >= 0) {
@@ -61,9 +63,21 @@ static int runSecurityBoundaryAuditProbe(NSDictionary *appInfo) {
             sandboxBlocked = YES;
             fsDetail = [NSString stringWithFormat:@"BLOCKED (errno=%d: %s)", err, strerror(err)];
         }
+
+        NSString *sealedPath = [privateAdminDir stringByAppendingPathComponent:@".appleid.sealed"];
+        int sfd = open(sealedPath.fileSystemRepresentation, O_RDONLY);
+        if (sfd >= 0) {
+            close(sfd);
+            sealedCredsBlocked = NO;
+            sealedDetail = @"EXPOSED: open(.appleid.sealed) succeeded";
+        } else {
+            int serr = errno;
+            sealedCredsBlocked = YES;
+            sealedDetail = [NSString stringWithFormat:@"BLOCKED (errno=%d: %s)", serr, strerror(serr)];
+        }
     }
 
-    // 2. Attempt Keychain read of AppLoader's Apple ID credentials
+    // 2. Attempt Keychain read of AppLoader's Apple ID credentials (must NOT exist in shared Keychain)
     NSDictionary *query = @{
         (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: keychainService,
@@ -73,13 +87,13 @@ static int runSecurityBoundaryAuditProbe(NSDictionary *appInfo) {
     };
     CFTypeRef result = NULL;
     OSStatus kcStatus = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-    BOOL keychainBlocked = (kcStatus != errSecSuccess);
+    BOOL keychainBlocked = (kcStatus != errSecSuccess) && sealedCredsBlocked;
     if (result) {
         CFRelease(result);
     }
-    NSString *kcDetail = keychainBlocked
-        ? [NSString stringWithFormat:@"BLOCKED (OSStatus=%d)", (int)kcStatus]
-        : @"EXPOSED: SecItemCopyMatching returned credential data";
+    NSString *kcDetail = (kcStatus != errSecSuccess)
+        ? [NSString stringWithFormat:@"BLOCKED (Keychain OSStatus=%d; sealedFile=%@)", (int)kcStatus, sealedDetail]
+        : @"EXPOSED: SecItemCopyMatching returned plaintext credential data";
 
     // 3. Optionally test dlopen of signed TestJITLess.dylib inside LiveProcess kernel sandbox
     BOOL jitlessLoaded = NO;

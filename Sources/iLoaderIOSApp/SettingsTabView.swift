@@ -34,6 +34,15 @@ struct SettingsTabView: View {
                     )
 
                     Button {
+                        vm.authorizeJITLessProfileViaMisagent()
+                    } label: {
+                        Label("Sincronizar perfil JIT-less (misagent)", systemImage: "person.badge.key.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!vm.isContainerRuntimeCompiled || vm.pairingSummary == nil || vm.isBusy)
+
+                    Button {
                         vm.runJITLessDiagnostic()
                     } label: {
                         Label("Probar modo JIT-less (LC-04)", systemImage: "checkmark.shield.fill")

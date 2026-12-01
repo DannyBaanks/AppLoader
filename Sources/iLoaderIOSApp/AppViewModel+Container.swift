@@ -626,9 +626,50 @@ extension AppViewModel {
 
                 do {
                     let signedDylib = try await self.prepareSignedJITLessTestDylib()
-                    let diag = await Task.detached {
+                    var diag = await Task.detached {
                         ContainerHostBridge.runJITLessDylibTest(signedDylibPath: signedDylib.path)
                     }.value
+
+                    // Si iOS AMFI rechazó la firma porque el perfil instalado (p.ej. creado por xtool)
+                    // no incluía el certificado iOS Development de AppLoader, sincronizamos los Team
+                    // Provisioning Profiles (AppLoader + LiveProcess) vía misagent y reintentamos.
+                    if !diag.passed,
+                       diag.detail.localizedCaseInsensitiveContains("code signature invalid") {
+                        let pairInfo = await MainActor.run { (self.pairingPath, self.settings.hostIp) }
+                        if let pairPath = pairInfo.0,
+                           FileManager.default.fileExists(atPath: pairPath),
+                           let hostIp = try? Validators.validateHostIP(pairInfo.1) {
+                            await MainActor.run {
+                                self.progressValue = 0.78
+                                self.progressStage = "LC-04: autorizando certificado en iOS vía misagent…"
+                            }
+                            let selfBid = Bundle.main.bundleIdentifier ?? "dev.isyco.iloaderios"
+                            let refreshRes = await Task.detached {
+                                Result {
+                                    try RustBridge.fastRefreshProfile(
+                                        bundleId: selfBid,
+                                        pairingPath: pairPath,
+                                        hostIp: hostIp
+                                    )
+                                }
+                            }.value
+                            if case .success = refreshRes {
+                                await MainActor.run {
+                                    self.progressValue = 0.90
+                                    self.progressStage = "LC-04: reintentando dlopen(TestJITLess.dylib)…"
+                                }
+                                // Copiar a una ruta fresca para evitar caché negativa de vnode/AMFI en kernel
+                                let retryDylib = self.lcDiagnosticsDir.appendingPathComponent("TestJITLess_\(Int(Date().timeIntervalSince1970)).dylib")
+                                try? FileManager.default.copyItem(at: signedDylib, to: retryDylib)
+                                let retryPath = FileManager.default.fileExists(atPath: retryDylib.path) ? retryDylib.path : signedDylib.path
+                                diag = await Task.detached {
+                                    ContainerHostBridge.runJITLessDylibTest(signedDylibPath: retryPath)
+                                }.value
+                                try? FileManager.default.removeItem(at: retryDylib)
+                            }
+                        }
+                    }
+
                     await MainActor.run {
                         self.isBusy = false
                         self.progressValue = 0
@@ -637,7 +678,10 @@ extension AppViewModel {
                         if diag.passed {
                             self.statusMessage = "LC-04 PASS: \(diag.detail)"
                         } else {
-                            self.errorMessage = "LC-04 FAIL: \(diag.detail)"
+                            let hint = diag.detail.localizedCaseInsensitiveContains("code signature invalid")
+                                ? "\n\nSugerencia: activa StosVPN y pulsa «Sincronizar perfil JIT-less (misagent)» para que iOS confíe en el certificado de firma de AppLoader."
+                                : ""
+                            self.errorMessage = "LC-04 FAIL: \(diag.detail)\(hint)"
                         }
                     }
                 } catch {
@@ -648,6 +692,65 @@ extension AppViewModel {
                         let msg = ErrorTranslator.humanize(error.localizedDescription)
                         self.jitlessDiagnostic = JITLessDiagnosticResult(passed: false, detail: msg, testedAt: Date())
                         self.errorMessage = msg
+                    }
+                }
+            }
+        }
+    }
+
+    func authorizeJITLessProfileViaMisagent() {
+        let selfBid = Bundle.main.bundleIdentifier ?? "dev.isyco.iloaderios"
+        guard let pairPath = pairingPath, FileManager.default.fileExists(atPath: pairPath) else {
+            self.errorMessage = "Primero importa tu archivo .mobiledevicepairing en Ajustes."
+            return
+        }
+        let hostIp: String
+        do {
+            hostIp = try Validators.validateHostIP(settings.hostIp)
+        } catch {
+            self.errorMessage = error.localizedDescription
+            return
+        }
+
+        Task {
+            await serializer.runSerialized {
+                await MainActor.run {
+                    self.isBusy = true
+                    self.progressValue = 0.25
+                    self.progressStage = "Verificando sesión Apple ID…"
+                }
+                if let authErr = await self.ensureAuthenticatedForRenewal(allowInteractive2FA: true) {
+                    await MainActor.run {
+                        self.isBusy = false
+                        self.progressValue = 0
+                        self.progressStage = ""
+                        self.errorMessage = authErr
+                    }
+                    return
+                }
+                await MainActor.run {
+                    self.progressValue = 0.65
+                    self.progressStage = "Instalando perfiles de equipo (AppLoader + LiveProcess) vía misagent…"
+                }
+                let res = await Task.detached {
+                    Result {
+                        try RustBridge.fastRefreshProfile(
+                            bundleId: selfBid,
+                            pairingPath: pairPath,
+                            hostIp: hostIp
+                        )
+                    }
+                }.value
+
+                await MainActor.run {
+                    self.isBusy = false
+                    self.progressValue = 0
+                    self.progressStage = ""
+                    switch res {
+                    case .success(let refreshed):
+                        self.statusMessage = "Perfiles sincronizados vía misagent (\(refreshed.profilesInstalled) perfiles: \(refreshed.matchedAppIds.joined(separator: ", "))). Ahora prueba LC-04."
+                    case .failure(let err):
+                        self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                     }
                 }
             }

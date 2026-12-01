@@ -66,3 +66,16 @@ xtool install --usb xtool/AppLoader-NativeOnly.ipa
 git checkout baseline-native-v0
 ./scripts/build-ipa.sh
 ```
+
+## Registro cronológico de pruebas físicas y hallazgos (append-only)
+
+### Corrida física #1 — 2026-12-01 16:34 (commit `6ae2dc2`, `iPhone danny` `00008101-0006515C0139003A`)
+- **Observado en dispositivo:**
+  - `AppLoader.ipa` abrió correctamente; `LiveProcess.appex` detectada y ejecutada (`pid: 2793`).
+  - **LC-12 (parcial / hallazgo de seguridad):** `sandboxBlocked: true` (`fsDetail: "BLOCKED (errno=1: Operation not permitted)"`), pero **`keychainBlocked: false`** (`kcDetail: "EXPOSED: SecItemCopyMatching returned credential data"`).
+    - **Causa raíz verificada (`xtool ds profiles list`):** Apple asigna `"keychain-access-groups": ["P6WK54T96J.*"]` (wildcard) tanto al perfil principal (`NDXG6WB8AU`) como al de `LiveProcess.appex` (`7DHV843638`), permitiendo que la extensión lea items planos del Keychain compartido.
+    - **Remediación aplicada:** `KeychainStore.swift` migrado a Split-Key Envelope Encryption (`CryptoKit` AES-256-GCM + HKDF-SHA256): la clave KEK reside en Keychain (`dev.isyco.iloaderios.appleid.kek`) y tanto la llave de sellado (`.admin_kc_seal.key`) como el blob cifrado (`.appleid.sealed`) residen únicamente en `Documents/iLoaderIOS/` (bloqueado por kernel con `EPERM` para `LiveProcess`), purgando automáticamente el item plano legado `dev.isyco.iloaderios.appleid`.
+  - **LC-04 / LC-05 (fallo de firma JIT-less):** `dlopen(TestJITLess.dylib)` devolvió `code signature invalid (errno=1) sliceOffset=0x00000000, codeBlobOffset=0x0000C150, codeBlobSize=0x00009000`; app invitada importada correctamente pero no abrió en `LiveProcess`.
+    - **Causa raíz verificada (`xtool ds certificates list` + `xtool ds profiles list`):** los perfiles `XTL` instalados por `xtool` incluían únicamente el certificado `5F836FC26680AAB64C94E2D531A4A2E4` (`Apple Development`), excluyendo el certificado `607EDB44271C080EAF0DB89C17A5A33B` (`iOS Development`) usado por `rust-core` (`iLoaderIOS`). Además `build_rust_cms_signer` repetía `signer_certificate` en `certificate_chain`.
+    - **Remediación aplicada:** corregido `build_rust_cms_signer` (`vec![wwdr, root]`), añadido botón **Sincronizar perfil JIT-less (misagent)** + reintento automático en LC-04 descargando Team Provisioning Profiles (`AppLoader` + `LiveProcess.appex`) con todos los certificados activos vía `misagent`, y preservación de errores `requestCancellationBlock` en `AppLoaderContainerHost.m`.
+

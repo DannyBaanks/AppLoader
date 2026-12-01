@@ -130,9 +130,15 @@ final class AppViewModel: ObservableObject {
             installedApps[idx].isSelfApp = true
             installedApps[idx].version = selfVersion
             if let profile {
-                installedApps[idx].expiresAt = profile.expirationDate
+                let mergedExpiry = RenewalPlanner.mergedSelfExpirationDate(
+                    storedExpiresAt: installedApps[idx].expiresAt,
+                    storedIsFromProfile: installedApps[idx].expiryIsFromProfile,
+                    embeddedExpiresAt: profile.expirationDate
+                )
+                let adoptedEmbedded = mergedExpiry == profile.expirationDate
+                installedApps[idx].expiresAt = mergedExpiry
                 installedApps[idx].expiryIsFromProfile = true
-                if let created = profile.creationDate {
+                if adoptedEmbedded, let created = profile.creationDate {
                     installedApps[idx].signedAt = created
                 }
             }
@@ -893,13 +899,17 @@ final class AppViewModel: ObservableObject {
                             newExpiresAt: realExpiry,
                             expiryIsFromProfile: realExpiry != nil
                         )
-                        return .success("\(appNameHint ?? bid) (renovación rápida)")
+                        let detail = refreshed.profilesInstalled > 1
+                            ? "renovación rápida · \(refreshed.profilesInstalled) perfiles"
+                            : "renovación rápida · perfil"
+                        return .success("\(appNameHint ?? bid) (\(detail))")
                     }
                 case .failure(let fastErr):
                     let rawMsg = fastErr.localizedDescription
                     let hasLocalIpa = !ipaPath.isEmpty && FileManager.default.fileExists(atPath: ipaPath)
-                    // Si no hay IPA local para fallback o no es un error de App ID faltante, reportar honestamente
-                    if !hasLocalIpa || !rawMsg.contains("APP_ID_NOT_FOUND") {
+                    let allowsFullResignFallback = rawMsg.contains("APP_ID_NOT_FOUND") || rawMsg.contains("CERT_MISSING")
+                    // Si no hay IPA local para fallback o el error no se resuelve re-firmando, reportar honestamente
+                    if !hasLocalIpa || !allowsFullResignFallback {
                         let human = ErrorTranslator.humanize(rawMsg)
                         return await MainActor.run {
                             self.isBusy = false
@@ -909,7 +919,7 @@ final class AppViewModel: ObservableObject {
                             return .failure(human)
                         }
                     }
-                    // Si no existía App ID previo pero sí hay IPA local, continuar al flujo completo
+                    // Si faltaba App ID o certificado activo pero sí hay IPA local, continuar al flujo completo
                 }
             }
 

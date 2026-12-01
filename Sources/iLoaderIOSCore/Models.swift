@@ -158,10 +158,30 @@ public struct FastRefreshResult: Codable, Equatable, Sendable {
     public let refreshed: Bool
     public let bundleId: String
     public let matchedAppId: String
+    public let matchedAppIds: [String]
+    public let profilesInstalled: Int
     public let deviceName: String
     public let deviceUdid: String
     public let profileBytes: Int
     public let expiresAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case refreshed, bundleId, matchedAppId, matchedAppIds, profilesInstalled
+        case deviceName, deviceUdid, profileBytes, expiresAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.refreshed = try c.decode(Bool.self, forKey: .refreshed)
+        self.bundleId = try c.decode(String.self, forKey: .bundleId)
+        self.matchedAppId = try c.decode(String.self, forKey: .matchedAppId)
+        self.matchedAppIds = try c.decodeIfPresent([String].self, forKey: .matchedAppIds) ?? [matchedAppId]
+        self.profilesInstalled = try c.decodeIfPresent(Int.self, forKey: .profilesInstalled) ?? max(1, matchedAppIds.count)
+        self.deviceName = try c.decode(String.self, forKey: .deviceName)
+        self.deviceUdid = try c.decode(String.self, forKey: .deviceUdid)
+        self.profileBytes = try c.decode(Int.self, forKey: .profileBytes)
+        self.expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
+    }
 }
 
 public struct InstalledAppRecord: Codable, Equatable, Identifiable, Sendable {

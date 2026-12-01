@@ -196,7 +196,7 @@ private struct InstalledAppRow: View {
                 Button {
                     onAttachSelfIpa()
                 } label: {
-                    Label("Adjuntar iLoaderIOS.ipa para autorrenovación", systemImage: "doc.badge.plus")
+                    Label("Adjuntar IPA (opcional, respaldo si caduca certificado)", systemImage: "doc.badge.plus")
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.bordered)

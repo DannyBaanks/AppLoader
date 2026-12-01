@@ -143,6 +143,22 @@ public enum RenewalPlanner {
         return max(earliest, minDate)
     }
 
+    /// Combina la fecha almacenada (p. ej. tras renovación rápida vía `misagent`, que actualiza
+    /// el almacén del sistema sin reescribir `embedded.mobileprovision` dentro del bundle)
+    /// con la fecha del `embedded.mobileprovision` del bundle instalado.
+    /// Solo adopta `embedded` si el registro aún no tenía fecha real de perfil o si `embedded`
+    /// es más reciente (p. ej. tras reinstalar el `.ipa` completo).
+    public static func mergedSelfExpirationDate(
+        storedExpiresAt: Date,
+        storedIsFromProfile: Bool,
+        embeddedExpiresAt: Date
+    ) -> Date {
+        if !storedIsFromProfile || embeddedExpiresAt > storedExpiresAt {
+            return embeddedExpiresAt
+        }
+        return storedExpiresAt
+    }
+
     /// Verifica tras un relanzamiento de iLoader si la autorrenovación realmente actualizó
     /// `embedded.mobileprovision` con una fecha de expiración posterior.
     public static func verifySelfRenewal(

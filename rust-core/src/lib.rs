@@ -1146,6 +1146,8 @@ struct FastRefreshResult {
     refreshed: bool,
     bundle_id: String,
     matched_app_id: String,
+    matched_app_ids: Vec<String>,
+    profiles_installed: usize,
     device_name: String,
     device_udid: String,
     profile_bytes: usize,
@@ -1153,9 +1155,53 @@ struct FastRefreshResult {
     expires_at: Option<String>,
 }
 
-/// Renovación rápida estilo SideStore: descarga únicamente un nuevo perfil `.mobileprovision`
-/// de Apple para el App ID ya existente y lo instala directamente vía `com.apple.misagent`
-/// (~10 KB, ~2 segundos) sin re-firmar ni re-subir el `.ipa` completo.
+/// Selecciona el App ID principal y todas sus extensiones (`.appex`) registradas en Apple
+/// para replicar el flujo de SideStore (`FetchProvisioningProfilesOperation` + `RefreshAppOperation`).
+fn select_app_ids_for_fast_refresh(
+    all_identifiers: &[String],
+    bundle_id: &str,
+    team_id: &str,
+) -> Vec<String> {
+    let bid = bundle_id.trim();
+    if bid.is_empty() {
+        return Vec::new();
+    }
+    let suffix_match = format!("{bid}.{team_id}");
+    let xtool_match = format!("XTL-{team_id}.{bid}");
+    let dot_suffix = format!(".{bid}");
+
+    let main_id = all_identifiers
+        .iter()
+        .find(|id| id.as_str() == bid)
+        .or_else(|| all_identifiers.iter().find(|id| id.as_str() == suffix_match))
+        .or_else(|| all_identifiers.iter().find(|id| id.as_str() == xtool_match))
+        .or_else(|| all_identifiers.iter().find(|id| id.ends_with(&dot_suffix)))
+        .cloned();
+
+    let Some(main_id) = main_id else {
+        return Vec::new();
+    };
+
+    let main_prefix = format!("{main_id}.");
+    let mut selected = vec![main_id.clone()];
+    for id in all_identifiers {
+        if id == &main_id {
+            continue;
+        }
+        // Extensiones registradas por isideload (`{bid}.{team}.{ext}`) o xtool (`XTL-{team}.{bid}.{ext}`)
+        if id.starts_with(&main_prefix) {
+            if !selected.contains(id) {
+                selected.push(id.clone());
+            }
+        }
+    }
+    selected
+}
+
+/// Renovación rápida estilo SideStore: verifica certificados activos, descarga únicamente
+/// los nuevos perfiles `.mobileprovision` (app principal + extensiones `.appex`, ~10 KB c/u)
+/// y los inyecta secuencialmente vía `com.apple.misagent` (~2 segundos) sin re-firmar ni
+/// re-subir el `.ipa` completo.
 #[unsafe(no_mangle)]
 pub extern "C" fn iloader_fast_refresh_profile(
     bundle_id: *const c_char,
@@ -1188,40 +1234,68 @@ pub extern "C" fn iloader_fast_refresh_profile(
         let out = rt.block_on(async {
             let dev = probe_device_async(&pair_p, &ip).await?;
             let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+
+            // Paso estilo SideStore (VerifyCertificateOperation): comprobar que exista al menos
+            // un certificado de desarrollo activo en la cuenta antes de refrescar solo el perfil.
+            let certs = sl
+                .get_dev_session()
+                .list_all_development_certs(&team, None)
+                .await
+                .map_err(|e| format!("list_all_development_certs: {e}"))?;
+            if certs.is_empty() {
+                return Err(
+                    "CERT_MISSING: No hay certificados de desarrollo activos en tu Apple ID; se requiere re-firma completa del IPA."
+                        .to_string(),
+                );
+            }
+
             let listed = sl
                 .get_dev_session()
                 .list_app_ids(&team, None)
                 .await
                 .map_err(|e| format!("list_app_ids: {e}"))?;
 
-            let suffix_match = format!("{bid}.{}", team.team_id);
-            let xtool_match = format!("XTL-{}.{bid}", team.team_id);
-            let matched = listed
+            let all_identifiers: Vec<String> = listed
                 .app_ids
                 .iter()
-                .find(|a| a.identifier == bid)
-                .or_else(|| listed.app_ids.iter().find(|a| a.identifier == suffix_match))
-                .or_else(|| listed.app_ids.iter().find(|a| a.identifier == xtool_match))
-                .or_else(|| {
-                    listed
-                        .app_ids
-                        .iter()
-                        .find(|a| a.identifier.ends_with(&format!(".{bid}")) || a.identifier.starts_with(&format!("{bid}.")))
-                })
-                .cloned()
-                .ok_or_else(|| {
-                    format!("APP_ID_NOT_FOUND: No se encontró un App ID registrado para {bid}")
-                })?;
+                .map(|a| a.identifier.clone())
+                .collect();
+            let target_identifiers = select_app_ids_for_fast_refresh(&all_identifiers, &bid, &team.team_id);
+            if target_identifiers.is_empty() {
+                return Err(format!(
+                    "APP_ID_NOT_FOUND: No se encontró un App ID registrado para {bid}"
+                ));
+            }
 
-            let profile = sl
-                .get_dev_session()
-                .download_team_provisioning_profile(&team, &matched, None)
-                .await
-                .map_err(|e| format!("No se pudo descargar el nuevo perfil de aprovisionamiento: {e}"))?;
+            // Descargar perfil fresco para la app principal y todas sus extensiones registradas
+            let mut profiles_to_install: Vec<(String, Vec<u8>)> = Vec::with_capacity(target_identifiers.len());
+            let mut main_expires_at: Option<String> = None;
+            let mut total_profile_bytes: usize = 0;
 
-            let profile_bytes: Vec<u8> = profile.encoded_profile.into();
-            let profile_len = profile_bytes.len();
-            let expires_at = parse_mobileprovision_expiration(&profile_bytes);
+            for (idx, target_ident) in target_identifiers.iter().enumerate() {
+                let Some(app_id) = listed.app_ids.iter().find(|a| &a.identifier == target_ident) else {
+                    continue;
+                };
+                let profile = sl
+                    .get_dev_session()
+                    .download_team_provisioning_profile(&team, app_id, None)
+                    .await
+                    .map_err(|e| {
+                        format!("No se pudo descargar el nuevo perfil para {target_ident}: {e}")
+                    })?;
+                let profile_bytes: Vec<u8> = profile.encoded_profile.into();
+                if idx == 0 {
+                    main_expires_at = parse_mobileprovision_expiration(&profile_bytes);
+                }
+                total_profile_bytes += profile_bytes.len();
+                profiles_to_install.push((target_ident.clone(), profile_bytes));
+            }
+
+            if profiles_to_install.is_empty() {
+                return Err(format!(
+                    "APP_ID_NOT_FOUND: No se pudieron resolver perfiles para {bid}"
+                ));
+            }
 
             let hb_client = HeartbeatClient::connect(&provider)
                 .await
@@ -1237,13 +1311,17 @@ pub extern "C" fn iloader_fast_refresh_profile(
                 }
             });
 
+            // Instalar todos los perfiles secuencialmente en la misma sesión misagent
+            // (igual que SideStore RefreshAppOperation para evitar BrokenPipe concurrente)
             let mis_res: Result<(), String> = async {
                 let mut mis = MisagentClient::connect(&provider)
                     .await
                     .map_err(|e| format!("Error conectando misagent: {e}"))?;
-                mis.install(profile_bytes)
-                    .await
-                    .map_err(|e| format!("Error instalando perfil en misagent: {e}"))?;
+                for (ident, bytes) in &profiles_to_install {
+                    mis.install(bytes.clone())
+                        .await
+                        .map_err(|e| format!("Error instalando perfil ({ident}) en misagent: {e}"))?;
+                }
                 Ok(())
             }
             .await;
@@ -1251,14 +1329,22 @@ pub extern "C" fn iloader_fast_refresh_profile(
             hb_task.abort();
             mis_res?;
 
+            let installed_ids: Vec<String> = profiles_to_install
+                .iter()
+                .map(|(ident, _)| ident.clone())
+                .collect();
+            let primary_id = installed_ids.first().cloned().unwrap_or_default();
+
             Ok::<_, String>(FastRefreshResult {
                 refreshed: true,
                 bundle_id: bid,
-                matched_app_id: matched.identifier,
+                matched_app_id: primary_id,
+                profiles_installed: installed_ids.len(),
+                matched_app_ids: installed_ids,
                 device_name: dev.name,
                 device_udid: dev.udid,
-                profile_bytes: profile_len,
-                expires_at,
+                profile_bytes: total_profile_bytes,
+                expires_at: main_expires_at,
             })
         });
 
@@ -1352,5 +1438,38 @@ mod tests {
         let exp = parse_mobileprovision_expiration(&fake_cms).unwrap();
         assert_eq!(exp, "2026-12-08T21:15:00Z");
         assert!(parse_mobileprovision_expiration(b"not a profile").is_none());
+    }
+
+    #[test]
+    fn fast_refresh_selects_main_and_extension_app_ids() {
+        let all = vec![
+            "com.google.ios.youtubemusic.P6WK54T96J".to_string(),
+            "com.google.ios.youtubemusic.P6WK54T96J.ShareExtension".to_string(),
+            "com.google.ios.youtubemusic.P6WK54T96J.Widget".to_string(),
+            "com.google.ios.youtubemusic2.P6WK54T96J".to_string(),
+            "XTL-P6WK54T96J.dev.isyco.iloaderios".to_string(),
+            "XTL-P6WK54T96J.dev.isyco.iloaderios.Widget".to_string(),
+        ];
+
+        let ytm = select_app_ids_for_fast_refresh(&all, "com.google.ios.youtubemusic", "P6WK54T96J");
+        assert_eq!(
+            ytm,
+            vec![
+                "com.google.ios.youtubemusic.P6WK54T96J",
+                "com.google.ios.youtubemusic.P6WK54T96J.ShareExtension",
+                "com.google.ios.youtubemusic.P6WK54T96J.Widget",
+            ]
+        );
+
+        let self_ids = select_app_ids_for_fast_refresh(&all, "dev.isyco.iloaderios", "P6WK54T96J");
+        assert_eq!(
+            self_ids,
+            vec![
+                "XTL-P6WK54T96J.dev.isyco.iloaderios",
+                "XTL-P6WK54T96J.dev.isyco.iloaderios.Widget",
+            ]
+        );
+
+        assert!(select_app_ids_for_fast_refresh(&all, "com.other.missing", "P6WK54T96J").is_empty());
     }
 }

@@ -226,4 +226,52 @@ final class iLoaderIOSCoreTests: XCTestCase {
         let state2 = try store.removeInstalledApp(bundleId: "com.isyco.music")
         XCTAssertTrue(state2.installedApps.isEmpty)
     }
+
+    func testFastRefreshResultDecodingAndSelfExpiryMerge() throws {
+        let multiProfileJSON = """
+        {"ok":true,"data":{"refreshed":true,"bundleId":"com.google.ios.youtubemusic","matchedAppId":"com.google.ios.youtubemusic.TEAM","matchedAppIds":["com.google.ios.youtubemusic.TEAM","com.google.ios.youtubemusic.TEAM.ShareExtension"],"profilesInstalled":2,"deviceName":"iPhone danny","deviceUdid":"UDID","profileBytes":21400,"expiresAt":"2026-12-08T22:00:00Z"}}
+        """
+        let multi = try ApiEnvelope<FastRefreshResult>.decode(multiProfileJSON)
+        XCTAssertEqual(multi.profilesInstalled, 2)
+        XCTAssertEqual(multi.matchedAppIds.count, 2)
+
+        let legacyJSON = """
+        {"ok":true,"data":{"refreshed":true,"bundleId":"dev.isyco.iloaderios","matchedAppId":"XTL-TEAM.dev.isyco.iloaderios","deviceName":"iPhone danny","deviceUdid":"UDID","profileBytes":10700,"expiresAt":"2026-12-08T22:00:00Z"}}
+        """
+        let legacy = try ApiEnvelope<FastRefreshResult>.decode(legacyJSON)
+        XCTAssertEqual(legacy.profilesInstalled, 1)
+        XCTAssertEqual(legacy.matchedAppIds, ["XTL-TEAM.dev.isyco.iloaderios"])
+
+        let embeddedOld = Date(timeIntervalSince1970: 1_700_000_000)
+        let fastRefreshedNew = embeddedOld.addingTimeInterval(3 * 86400)
+        let embeddedNewerReinstall = embeddedOld.addingTimeInterval(6 * 86400)
+
+        // Tras Fast Refresh vía misagent, no debe retroceder a la fecha vieja del embedded.mobileprovision
+        XCTAssertEqual(
+            RenewalPlanner.mergedSelfExpirationDate(
+                storedExpiresAt: fastRefreshedNew,
+                storedIsFromProfile: true,
+                embeddedExpiresAt: embeddedOld
+            ),
+            fastRefreshedNew
+        )
+        // Tras reinstalación completa con embedded más reciente, sí adopta la nueva fecha
+        XCTAssertEqual(
+            RenewalPlanner.mergedSelfExpirationDate(
+                storedExpiresAt: fastRefreshedNew,
+                storedIsFromProfile: true,
+                embeddedExpiresAt: embeddedNewerReinstall
+            ),
+            embeddedNewerReinstall
+        )
+        // Si la fecha almacenada no provenía de un perfil real, adopta embedded
+        XCTAssertEqual(
+            RenewalPlanner.mergedSelfExpirationDate(
+                storedExpiresAt: fastRefreshedNew,
+                storedIsFromProfile: false,
+                embeddedExpiresAt: embeddedOld
+            ),
+            embeddedOld
+        )
+    }
 }

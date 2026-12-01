@@ -36,7 +36,7 @@ enum NotificationManager {
                 if thresholdDate > now {
                     let content = UNMutableNotificationContent()
                     content.title = "Firma próxima a vencer: \(app.appName)"
-                    content.body = "Vence en \(settings.thresholdHours.rawValue) h. Abre iLoader con StosVPN activo para renovar (esta alerta no equivale a una renovación completada)."
+                    content.body = "Vence en \(settings.thresholdHours.rawValue) h. Abre AppLoader con LocalDevVPN activo para renovar (esta alerta no equivale a una renovación completada)."
                     content.sound = .default
 
                     let interval = max(60, thresholdDate.timeIntervalSince(now))

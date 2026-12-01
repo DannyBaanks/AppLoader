@@ -171,7 +171,7 @@ struct SettingsTabView: View {
                     }
                 }
 
-                Section("Conexión local (StosVPN / WireGuard)") {
+                Section("Conexión local (LocalDevVPN / StosVPN)") {
                     HStack {
                         Text("IP del iPhone")
                         Spacer()
@@ -252,7 +252,7 @@ private struct AutoRenewalConsentSheet: View {
                     Label("Solo renovará las apps nativas que autorices individualmente en Apps (incluyendo AppLoader si así lo decides).", systemImage: "checkmark.shield")
                     Label("Comprueba vencimientos reales al abrir AppLoader y solicita ventanas oportunistas en segundo plano (BGTaskScheduler).", systemImage: "clock.arrow.circlepath")
                     Label("iOS decide cuándo ejecutar tareas en segundo plano: no se garantiza ejecución periódica exacta.", systemImage: "exclamationmark.triangle")
-                    Label("Si falta StosVPN, pairing o sesión, te enviará una notificación local y nunca marcará la renovación como completada.", systemImage: "bell.badge")
+                    Label("Si falta LocalDevVPN, pairing o sesión, te enviará una notificación local y nunca marcará la renovación como completada.", systemImage: "bell.badge")
                     Label("Conserva tus datos, contenedores y configuración; nunca revoca certificados automáticamente.", systemImage: "lock.shield")
                 }
                 .font(.subheadline)

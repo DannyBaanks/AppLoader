@@ -33,7 +33,7 @@ public enum Validators {
             guard let num = Int(part), num >= 0, num <= 255 else { return false }
             return String(num) == part
         }) else {
-            throw CoreError.validation("IP del dispositivo inválida (ej. 10.7.0.1 para StosVPN/WireGuard).")
+            throw CoreError.validation("IP del dispositivo inválida (ej. 10.7.0.1 para LocalDevVPN/StosVPN).")
         }
         return trimmed
     }

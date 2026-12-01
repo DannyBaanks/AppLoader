@@ -568,12 +568,12 @@ async fn probe_device_async(pairing_path: &str, host_ip: &str) -> Result<DeviceP
     .await
     .map_err(|_| {
         format!(
-            "Tiempo agotado conectando a {ip_label}:62078. Verifica que StosVPN o WireGuard loopback esté activo."
+            "Tiempo agotado conectando a {ip_label}:62078. Verifica que LocalDevVPN (o StosVPN) esté activo con Wi-Fi encendido."
         )
     })?
     .map_err(|e| {
         format!(
-            "No se pudo conectar a lockdownd en {ip_label}: {e}. Verifica que StosVPN / WireGuard esté activo."
+            "No se pudo conectar a lockdownd en {ip_label}: {e}. Verifica que LocalDevVPN (o StosVPN) esté activo."
         )
     })?;
 
@@ -1234,7 +1234,7 @@ pub extern "C" fn iloader_install_ipa(
 
                 let mut local_file = fs::File::open(&staged_ipa)
                     .map_err(|e| format!("No se pudo abrir IPA temporal: {e}"))?;
-                // 64 KB chunks to stay well inside iOS StosVPN NEPacketTunnelProvider 50 MB RAM limit
+                // 64 KB chunks to stay well inside iOS LocalDevVPN/StosVPN NEPacketTunnelProvider 50 MB RAM limit
                 let mut buf = vec![0u8; 64 * 1024];
                 let mut sent: u64 = 0;
                 let mut last_pct: u32 = 0;

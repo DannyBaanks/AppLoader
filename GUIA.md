@@ -16,10 +16,10 @@ Esta guía explica cómo instalar, operar y validar **AppLoader** en tu iPhone c
 2. Instala `xtool/AppLoader.ipa` por USB usando `xtool install --usb xtool/AppLoader.ipa` (conservando `PlugIns/LiveProcess.appex` y `Frameworks/`).
 3. En el iPhone, confía en tu perfil de desarrollador en **Ajustes → General → VPN y gestión de dispositivos** y mantén activo el **Modo de desarrollador**.
 
-## 2. Aprovisionamiento local sin PC (StosVPN + Pairing)
+## 2. Aprovisionamiento local sin PC (LocalDevVPN + Pairing)
 
 1. Importa tu archivo `.mobiledevicepairing` en **Ajustes → Archivo de emparejamiento**.
-2. Activa **StosVPN** (o WireGuard loopback en `10.7.0.1`) y pulsa **Probar conexión con lockdownd**.
+2. Activa **LocalDevVPN** (con Wi-Fi encendido y Device IP `10.7.0.1`; también compatible con StosVPN/WireGuard loopback) y pulsa **Probar conexión con lockdownd**.
 3. En **Cuenta**, inicia sesión con tu Apple ID (Anisette v3 `https://mac-ani.jkcoxson.com`). Opcionalmente guarda credenciales en el **Keychain de iOS** para renovaciones oportunistas.
 
 ## 3. Importar aplicaciones (Nativa vs Contenedor)

@@ -679,7 +679,7 @@ extension AppViewModel {
                             self.statusMessage = "LC-04 PASS: \(diag.detail)"
                         } else {
                             let hint = diag.detail.localizedCaseInsensitiveContains("code signature invalid")
-                                ? "\n\nSugerencia: activa StosVPN y pulsa «Sincronizar perfil JIT-less (misagent)» para que iOS confíe en el certificado de firma de AppLoader."
+                                ? "\n\nSugerencia: activa LocalDevVPN y pulsa «Sincronizar perfil JIT-less (misagent)» para que iOS confíe en el certificado de firma de AppLoader."
                                 : ""
                             self.errorMessage = "LC-04 FAIL: \(diag.detail)\(hint)"
                         }

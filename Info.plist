@@ -40,7 +40,7 @@
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>iLoader se conecta al túnel local de tu iPhone (StosVPN / WireGuard) para instalar y refrescar aplicaciones firmadas sin PC.</string>
+	<string>AppLoader se conecta al túnel local de tu iPhone (LocalDevVPN / StosVPN) para instalar y refrescar aplicaciones firmadas sin PC.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

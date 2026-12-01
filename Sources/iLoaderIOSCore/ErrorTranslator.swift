@@ -68,7 +68,7 @@ public enum ErrorTranslator {
             || lower.contains("broken pipe")
             || lower.contains("connection reset")
         {
-            return "No se pudo mantener conexión con el iPhone (túnel local/VPN). Verifica que StosVPN o WireGuard esté activo en 10.7.0.1 y que el iPhone esté desbloqueado."
+            return "No se pudo mantener conexión con el iPhone (túnel local/VPN). Verifica que LocalDevVPN (o StosVPN) esté activo en 10.7.0.1 con Wi-Fi encendido y que el iPhone esté desbloqueado."
         }
 
         if lower.contains("memory") || lower.contains("jetsam") || lower.contains("cannot allocate") {

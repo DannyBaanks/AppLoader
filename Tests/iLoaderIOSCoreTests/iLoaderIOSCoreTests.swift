@@ -64,7 +64,7 @@ final class iLoaderIOSCoreTests: XCTestCase {
         XCTAssertTrue(certs.contains("no revoca certificados automáticamente"))
 
         let vpn = ErrorTranslator.humanize("Error transfiriendo por AFC: device socket io failed")
-        XCTAssertTrue(vpn.contains("StosVPN"))
+        XCTAssertTrue(vpn.contains("LocalDevVPN"))
 
         let anisette = ErrorTranslator.humanize("HTTP 401 Unauthorized for https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning")
         XCTAssertTrue(anisette.contains("Anisette"))

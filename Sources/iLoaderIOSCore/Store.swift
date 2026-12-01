@@ -32,8 +32,12 @@ public final class AppLibraryStore {
 
     public func load() -> AppLibraryState {
         guard let data = try? Data(contentsOf: fileURL),
-              let state = try? decoder.decode(AppLibraryState.self, from: data) else {
+              var state = try? decoder.decode(AppLibraryState.self, from: data) else {
             return AppLibraryState()
+        }
+        let deprecatedHosts = ["https://ani.sidestore.io", "https://ani.f00d.dev", "https://ani.846969.xyz"]
+        if deprecatedHosts.contains(state.settings.anisetteUrl) {
+            state.settings.anisetteUrl = "https://mac-ani.jkcoxson.com"
         }
         return state
     }

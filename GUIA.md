@@ -28,7 +28,7 @@ Para que el iPhone pueda hablar consigo mismo por red local (`lockdownd` / `inst
 ## 3. Iniciar sesión con tu Apple ID
 
 1. Ve a la pestaña **Cuenta**.
-2. Selecciona un servidor **Anisette v3** (por defecto `https://ani.sidestore.io`).
+2. Selecciona un servidor **Anisette v3** (por defecto `https://mac-ani.jkcoxson.com`, o `https://ani.iloader.app` / `https://new.ani.sidestore.io`).
 3. Introduce tu correo y contraseña de Apple ID y pulsa **Iniciar sesión**.
 4. Si tu cuenta tiene 2FA, aparecerá una hoja nativa para introducir el código de 6 dígitos.
 5. Una vez iniciada la sesión, puedes consultar/revocar tus certificados y revisar tu cupo semanal de App IDs.

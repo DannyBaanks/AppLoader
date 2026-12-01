@@ -12,7 +12,7 @@ public enum Validators {
     public static func normalizeAnisetteURL(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return "https://ani.sidestore.io"
+            return "https://mac-ani.jkcoxson.com"
         }
         let withScheme = (trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"))
             ? trimmed

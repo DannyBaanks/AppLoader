@@ -33,8 +33,8 @@ final class iLoaderIOSCoreTests: XCTestCase {
         XCTAssertEqual(try Validators.validateEmail("  Danny@Example.COM "), "danny@example.com")
         XCTAssertThrowsError(try Validators.validateEmail("invalido"))
 
-        XCTAssertEqual(try Validators.normalizeAnisetteURL(""), "https://ani.sidestore.io")
-        XCTAssertEqual(try Validators.normalizeAnisetteURL("ani.f00d.dev"), "https://ani.f00d.dev")
+        XCTAssertEqual(try Validators.normalizeAnisetteURL(""), "https://mac-ani.jkcoxson.com")
+        XCTAssertEqual(try Validators.normalizeAnisetteURL("ani.iloader.app"), "https://ani.iloader.app")
 
         XCTAssertEqual(try Validators.validateHostIP(""), "10.7.0.1")
         XCTAssertEqual(try Validators.validateHostIP("192.168.1.44"), "192.168.1.44")

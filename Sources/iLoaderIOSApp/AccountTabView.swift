@@ -109,7 +109,7 @@ struct AccountTabView: View {
                     }
 
                     Section("Servidor Anisette v3") {
-                        TextField("https://ani.sidestore.io", text: $vm.settings.anisetteUrl)
+                        TextField("https://mac-ani.jkcoxson.com", text: $vm.settings.anisetteUrl)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()

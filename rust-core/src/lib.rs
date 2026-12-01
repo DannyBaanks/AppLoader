@@ -519,9 +519,14 @@ pub extern "C" fn iloader_login(
         let email_s = cstr_to_string(email, "email")?.trim().to_lowercase();
         let pass_s = cstr_to_string(password, "password")?;
         let raw_anisette = if anisette_url.is_null() {
-            "https://ani.sidestore.io".to_string()
+            "https://mac-ani.jkcoxson.com".to_string()
         } else {
-            cstr_to_string(anisette_url, "anisette_url")?
+            let s = cstr_to_string(anisette_url, "anisette_url")?.trim().to_string();
+            if s.is_empty() {
+                "https://mac-ani.jkcoxson.com".to_string()
+            } else {
+                s
+            }
         };
         let anisette_s = if raw_anisette.starts_with("http://") || raw_anisette.starts_with("https://") {
             raw_anisette

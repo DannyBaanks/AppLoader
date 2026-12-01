@@ -190,9 +190,9 @@ public struct AnisettePreset: Equatable, Identifiable, Sendable {
     public let url: String
 
     public static let defaults: [AnisettePreset] = [
-        AnisettePreset(name: "SideStore (ani.sidestore.io)", url: "https://ani.sidestore.io"),
-        AnisettePreset(name: "Sidestore EU (ani.f00d.dev)", url: "https://ani.f00d.dev"),
-        AnisettePreset(name: "Anisette v3 (ani.846969.xyz)", url: "https://ani.846969.xyz"),
+        AnisettePreset(name: "Jkcoxson (mac-ani.jkcoxson.com)", url: "https://mac-ani.jkcoxson.com"),
+        AnisettePreset(name: "iLoader (ani.iloader.app)", url: "https://ani.iloader.app"),
+        AnisettePreset(name: "SideStore (new.ani.sidestore.io)", url: "https://new.ani.sidestore.io"),
     ]
 }
 
@@ -204,7 +204,7 @@ public struct SideloadSettings: Codable, Equatable, Sendable {
     public var savedEmail: String
 
     public init(
-        anisetteUrl: String = "https://ani.sidestore.io",
+        anisetteUrl: String = "https://mac-ani.jkcoxson.com",
         hostIp: String = "10.7.0.1",
         autoRevokeMaxCerts: Bool = true,
         increasedMemoryLimit: Bool = false,

@@ -1,0 +1,79 @@
+#ifndef ILOADER_IOS_H
+#define ILOADER_IOS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Callback de código 2FA:
+// `method_json` contiene metadata JSON de Apple (p.ej. tipo de método 2FA).
+// Debe escribir el código de 6 dígitos (UTF-8 terminado en '\0') en `out_buf` (máximo `out_cap` bytes)
+// y devolver true si el usuario proporcionó el código, o false si canceló.
+typedef bool (*iloader_tfa_callback_t)(
+    const char *method_json,
+    char *out_buf,
+    uintptr_t out_cap,
+    void *ctx
+);
+
+// Callback de progreso (0.0 .. 1.0) + etapa legible en UTF-8.
+typedef void (*iloader_progress_callback_t)(
+    float progress,
+    const char *stage,
+    void *ctx
+);
+
+// Todas las funciones que devuelven `char *` retornan un JSON UTF-8 recién asignado
+// que DEBE liberarse con `iloader_free_string`.
+void iloader_free_string(char *ptr);
+
+char *iloader_version(void);
+char *iloader_init(const char *storage_dir);
+
+char *iloader_inspect_ipa(const char *ipa_path);
+char *iloader_inspect_pairing(const char *pairing_path);
+char *iloader_probe_device(const char *pairing_path, const char *host_ip);
+
+char *iloader_login(
+    const char *email,
+    const char *password,
+    const char *anisette_url,
+    bool auto_revoke_max_certs,
+    iloader_tfa_callback_t tfa_cb,
+    void *tfa_ctx
+);
+char *iloader_logged_in_as(void);
+char *iloader_logout(void);
+char *iloader_reset_anisette(void);
+
+char *iloader_list_certificates(void);
+char *iloader_revoke_certificate(const char *serial_number);
+
+char *iloader_list_app_ids(void);
+char *iloader_delete_app_id(const char *app_id_id);
+
+char *iloader_sign_ipa(
+    const char *ipa_path,
+    const char *out_ipa_path,
+    bool increased_memory_limit,
+    iloader_progress_callback_t progress_cb,
+    void *progress_ctx
+);
+
+char *iloader_install_ipa(
+    const char *ipa_path,
+    const char *pairing_path,
+    const char *host_ip,
+    bool increased_memory_limit,
+    iloader_progress_callback_t progress_cb,
+    void *progress_ctx
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // ILOADER_IOS_H

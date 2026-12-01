@@ -1,0 +1,1048 @@
+use std::{
+    ffi::{CStr, CString, c_char, c_void},
+    fs,
+    io::Read,
+    net::IpAddr,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
+
+use futures::FutureExt;
+use idevice::{
+    IdeviceService,
+    lockdown::LockdownClient,
+    pairing_file::PairingFile,
+    provider::TcpProvider,
+};
+use isideload::{
+    anisette::{AnisetteClientInfo, remote_v3::RemoteV3AnisetteProvider},
+    auth::apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse},
+    dev::{
+        app_ids::AppIdsApi,
+        certificates::CertificatesApi,
+        developer_session::DeveloperSession,
+    },
+    sideload::{
+        SideloaderBuilder,
+        builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior},
+        sideloader::Sideloader,
+    },
+    util::{
+        callbacks::{ExtensionsBehaviorCallbackBox, MaxCertsCallbackBox},
+        fs_storage::FsStorage,
+        storage::SideloadingStorage,
+    },
+};
+use serde::Serialize;
+use tokio::runtime::Runtime;
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+pub type TfaCallback = extern "C" fn(
+    method_json: *const c_char,
+    out_buf: *mut c_char,
+    out_cap: usize,
+    ctx: *mut c_void,
+) -> bool;
+
+pub type ProgressCallback =
+    extern "C" fn(progress: f32, stage: *const c_char, ctx: *mut c_void);
+
+#[derive(Clone, Copy)]
+struct SendPtr(*mut c_void);
+unsafe impl Send for SendPtr {}
+unsafe impl Sync for SendPtr {}
+
+type AppSideloader = Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>;
+
+struct CoreState {
+    storage_dir: Option<PathBuf>,
+    sideloader: Option<AppSideloader>,
+    team_id: Option<String>,
+    team_name: Option<String>,
+}
+
+static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+static STATE: OnceLock<Mutex<CoreState>> = OnceLock::new();
+
+fn runtime() -> Result<&'static Runtime, String> {
+    if let Some(rt) = RUNTIME.get() {
+        return Ok(rt);
+    }
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .thread_name("iloader-core")
+        .build()
+        .map_err(|e| format!("Failed to create Tokio runtime: {e}"))?;
+    let _ = RUNTIME.set(rt);
+    RUNTIME
+        .get()
+        .ok_or_else(|| "Tokio runtime unavailable".to_string())
+}
+
+fn state() -> &'static Mutex<CoreState> {
+    STATE.get_or_init(|| {
+        Mutex::new(CoreState {
+            storage_dir: None,
+            sideloader: None,
+            team_id: None,
+            team_name: None,
+        })
+    })
+}
+
+fn get_storage_dir() -> Result<PathBuf, String> {
+    let guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+    let dir = guard
+        .storage_dir
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join("iloader-ios-storage"));
+    fs::create_dir_all(&dir).map_err(|e| format!("Cannot create storage dir: {e}"))?;
+    Ok(dir)
+}
+
+fn make_storage() -> Result<Box<dyn SideloadingStorage>, String> {
+    Ok(Box::new(FsStorage::new(get_storage_dir()?)))
+}
+
+#[derive(Serialize)]
+struct ApiResponse<T: Serialize> {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+fn into_c_json<T: Serialize>(res: Result<T, String>) -> *mut c_char {
+    let payload = match res {
+        Ok(data) => ApiResponse {
+            ok: true,
+            data: Some(data),
+            error: None,
+        },
+        Err(err) => ApiResponse::<T> {
+            ok: false,
+            data: None,
+            error: Some(err),
+        },
+    };
+    let json = serde_json::to_string(&payload)
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Serialization failure\"}".to_string());
+    CString::new(json)
+        .unwrap_or_else(|_| CString::new("{\"ok\":false,\"error\":\"Interior NUL\"}").unwrap())
+        .into_raw()
+}
+
+fn cstr_to_string(ptr: *const c_char, name: &str) -> Result<String, String> {
+    if ptr.is_null() {
+        return Err(format!("Missing required argument: {name}"));
+    }
+    let s = unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .map_err(|_| format!("Invalid UTF-8 in {name}"))?;
+    Ok(s.to_string())
+}
+
+fn emit_progress(cb: Option<ProgressCallback>, ctx: SendPtr, progress: f32, stage: &str) {
+    if let Some(f) = cb
+        && let Ok(c_stage) = CString::new(stage)
+    {
+        f(progress.clamp(0.0, 1.0), c_stage.as_ptr(), ctx.0);
+    }
+}
+
+// ---------------- IPA inspection & packaging ----------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpaMetadata {
+    pub app_name: String,
+    pub bundle_id: String,
+    pub version: String,
+    pub short_version: String,
+    pub min_os: String,
+    pub executable: String,
+    pub size_bytes: u64,
+}
+
+pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("Cannot read IPA: {e}"))?;
+    if !meta.is_file() {
+        return Err("IPA path is not a regular file".to_string());
+    }
+    let file = fs::File::open(path).map_err(|e| format!("Cannot open IPA: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid IPA archive: {e}"))?;
+
+    let mut info_plist_name: Option<String> = None;
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("ZIP entry error: {e}"))?;
+        let name = entry.name();
+        let parts: Vec<&str> = name.split('/').collect();
+        if parts.len() == 3
+            && parts[0] == "Payload"
+            && parts[1].ends_with(".app")
+            && parts[2] == "Info.plist"
+        {
+            info_plist_name = Some(name.to_string());
+            break;
+        }
+    }
+
+    let plist_entry_name =
+        info_plist_name.ok_or_else(|| "No Payload/*.app/Info.plist found in IPA".to_string())?;
+    let mut plist_entry = archive
+        .by_name(&plist_entry_name)
+        .map_err(|e| format!("Cannot open Info.plist: {e}"))?;
+    if plist_entry.size() > 4 * 1024 * 1024 {
+        return Err("Info.plist exceeds 4 MB limit".to_string());
+    }
+    let mut buf = Vec::with_capacity(plist_entry.size() as usize);
+    plist_entry
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Cannot read Info.plist: {e}"))?;
+
+    let val: plist::Value =
+        plist::from_bytes(&buf).map_err(|e| format!("Invalid Info.plist: {e}"))?;
+    let dict = val
+        .as_dictionary()
+        .ok_or_else(|| "Info.plist root is not a dictionary".to_string())?;
+
+    let get_str = |k: &str| {
+        dict.get(k)
+            .and_then(|v| v.as_string())
+            .unwrap_or_default()
+            .to_string()
+    };
+
+    let bundle_id = get_str("CFBundleIdentifier");
+    if bundle_id.is_empty() {
+        return Err("Info.plist is missing CFBundleIdentifier".to_string());
+    }
+    let app_name = {
+        let display = get_str("CFBundleDisplayName");
+        if !display.is_empty() {
+            display
+        } else {
+            let name = get_str("CFBundleName");
+            if !name.is_empty() {
+                name
+            } else {
+                bundle_id.clone()
+            }
+        }
+    };
+
+    Ok(IpaMetadata {
+        app_name,
+        bundle_id,
+        version: get_str("CFBundleVersion"),
+        short_version: get_str("CFBundleShortVersionString"),
+        min_os: get_str("MinimumOSVersion"),
+        executable: get_str("CFBundleExecutable"),
+        size_bytes: meta.len(),
+    })
+}
+
+/// Empaqueta un directorio `<App>.app` firmado en un archivo `.ipa` (`Payload/<App>.app/...`).
+pub fn zip_app_bundle_to_ipa(app_dir: &Path, out_ipa_path: &Path) -> Result<(), String> {
+    let app_folder_name = app_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Invalid .app directory name".to_string())?;
+    if !app_folder_name.ends_with(".app") {
+        return Err(format!("Expected .app directory, got {app_folder_name}"));
+    }
+    if let Some(parent) = out_ipa_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot create output dir: {e}"))?;
+    }
+
+    let file = fs::File::create(out_ipa_path).map_err(|e| format!("Cannot create IPA: {e}"))?;
+    let mut zip = ZipWriter::new(file);
+
+    fn add_dir_recursive(
+        zip: &mut ZipWriter<fs::File>,
+        root: &Path,
+        current: &Path,
+        prefix: &str,
+    ) -> Result<(), String> {
+        let entries = fs::read_dir(current).map_err(|e| format!("read_dir failed: {e}"))?;
+        for entry_res in entries {
+            let entry = entry_res.map_err(|e| format!("dir entry error: {e}"))?;
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| format!("strip_prefix failed: {e}"))?;
+            let zip_path = format!("{}/{}", prefix, rel.to_string_lossy().replace('\\', "/"));
+            let meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("symlink_metadata failed: {e}"))?;
+
+            if meta.is_dir() {
+                let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+                zip.add_directory(format!("{zip_path}/"), opts)
+                    .map_err(|e| format!("zip add_directory failed: {e}"))?;
+                add_dir_recursive(zip, root, &path, prefix)?;
+            } else if meta.is_file() {
+                #[cfg(unix)]
+                let mode = {
+                    use std::os::unix::fs::PermissionsExt;
+                    meta.permissions().mode()
+                };
+                #[cfg(not(unix))]
+                let mode = 0o644;
+
+                let opts = SimpleFileOptions::default()
+                    .compression_method(CompressionMethod::Deflated)
+                    .unix_permissions(mode);
+                zip.start_file(&zip_path, opts)
+                    .map_err(|e| format!("zip start_file failed: {e}"))?;
+                let mut f = fs::File::open(&path).map_err(|e| format!("open file failed: {e}"))?;
+                std::io::copy(&mut f, zip).map_err(|e| format!("zip copy failed: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    let prefix = format!("Payload/{app_folder_name}");
+    zip.add_directory(
+        "Payload/",
+        SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+    )
+    .map_err(|e| format!("zip Payload/ failed: {e}"))?;
+    zip.add_directory(
+        format!("{prefix}/"),
+        SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+    )
+    .map_err(|e| format!("zip app dir failed: {e}"))?;
+    add_dir_recursive(&mut zip, app_dir, app_dir, &prefix)?;
+    zip.finish().map_err(|e| format!("zip finish failed: {e}"))?;
+    Ok(())
+}
+
+// ---------------- Pairing & Device Probe ----------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairingSummary {
+    udid: String,
+    host_id: String,
+    system_buid: String,
+    wifi_mac: String,
+    has_escrow_bag: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceProbeInfo {
+    name: String,
+    udid: String,
+    product_type: String,
+    ios_version: String,
+    host_ip: String,
+}
+
+fn load_pairing(path: &str) -> Result<(PairingFile, Vec<u8>), String> {
+    let raw = fs::read(path).map_err(|e| format!("No se pudo leer el pairing file: {e}"))?;
+    let pairing = PairingFile::from_bytes(&raw)
+        .map_err(|e| format!("Pairing file inválido (.mobiledevicepairing): {e}"))?;
+    Ok((pairing, raw))
+}
+
+fn make_tcp_provider(pairing: PairingFile, host_ip: &str) -> Result<TcpProvider, String> {
+    let ip_str = if host_ip.trim().is_empty() {
+        "10.7.0.1"
+    } else {
+        host_ip.trim()
+    };
+    let addr: IpAddr = ip_str
+        .parse()
+        .map_err(|e| format!("IP loopback inválida '{ip_str}': {e}"))?;
+    Ok(TcpProvider {
+        addr,
+        scope_id: None,
+        pairing_file: pairing,
+        label: "iloader-ios".to_string(),
+    })
+}
+
+async fn probe_device_async(pairing_path: &str, host_ip: &str) -> Result<DeviceProbeInfo, String> {
+    let (pairing, _) = load_pairing(pairing_path)?;
+    let provider = make_tcp_provider(pairing.clone(), host_ip)?;
+    let ip_label = provider.addr.to_string();
+
+    let mut lockdown = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        LockdownClient::connect(&provider),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "Tiempo agotado conectando a {ip_label}:62078. Verifica que StosVPN o WireGuard loopback esté activo."
+        )
+    })?
+    .map_err(|e| {
+        format!(
+            "No se pudo conectar a lockdownd en {ip_label}: {e}. Verifica que StosVPN / WireGuard esté activo."
+        )
+    })?;
+
+    lockdown
+        .start_session(&pairing)
+        .await
+        .map_err(|e| format!("El pairing file fue rechazado por el iPhone: {e}"))?;
+
+    let read_val = |v: Result<plist::Value, idevice::IdeviceError>| -> String {
+        v.ok()
+            .and_then(|val| val.as_string().map(|s| s.to_string()))
+            .unwrap_or_default()
+    };
+
+    let name = read_val(lockdown.get_value(Some("DeviceName"), None).await);
+    let udid = read_val(lockdown.get_value(Some("UniqueDeviceID"), None).await);
+    let product_type = read_val(lockdown.get_value(Some("ProductType"), None).await);
+    let ios_version = read_val(lockdown.get_value(Some("ProductVersion"), None).await);
+
+    Ok(DeviceProbeInfo {
+        name,
+        udid,
+        product_type,
+        ios_version,
+        host_ip: ip_label,
+    })
+}
+
+// ---------------- FFI exports ----------------
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        unsafe {
+            let _ = CString::from_raw(ptr);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_version() -> *mut c_char {
+    #[derive(Serialize)]
+    struct Ver {
+        version: &'static str,
+        engine: &'static str,
+    }
+    into_c_json(Ok(Ver {
+        version: env!("CARGO_PKG_VERSION"),
+        engine: "isideload-0.5.2 + idevice-0.1.68",
+    }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_init(storage_dir: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<String, String> {
+        let dir = cstr_to_string(storage_dir, "storage_dir")?;
+        let path = PathBuf::from(&dir);
+        fs::create_dir_all(&path).map_err(|e| format!("No se pudo crear storage_dir: {e}"))?;
+        let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+        guard.storage_dir = Some(path);
+        let _ = runtime()?;
+        Ok(dir)
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_inspect_ipa(ipa_path: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<IpaMetadata, String> {
+        let p = cstr_to_string(ipa_path, "ipa_path")?;
+        inspect_ipa_file(Path::new(&p))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_inspect_pairing(pairing_path: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<PairingSummary, String> {
+        let p = cstr_to_string(pairing_path, "pairing_path")?;
+        let (pf, _) = load_pairing(&p)?;
+        Ok(PairingSummary {
+            udid: pf.udid.unwrap_or_default(),
+            host_id: pf.host_id,
+            system_buid: pf.system_buid,
+            wifi_mac: pf.wifi_mac_address,
+            has_escrow_bag: pf.escrow_bag.is_some(),
+        })
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_probe_device(
+    pairing_path: *const c_char,
+    host_ip: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<DeviceProbeInfo, String> {
+        let p = cstr_to_string(pairing_path, "pairing_path")?;
+        let ip = if host_ip.is_null() {
+            "10.7.0.1".to_string()
+        } else {
+            cstr_to_string(host_ip, "host_ip")?
+        };
+        let rt = runtime()?;
+        rt.block_on(probe_device_async(&p, &ip))
+    })();
+    into_c_json(res)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginInfo {
+    email: String,
+    team_id: String,
+    team_name: String,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_login(
+    email: *const c_char,
+    password: *const c_char,
+    anisette_url: *const c_char,
+    auto_revoke_max_certs: bool,
+    tfa_cb: Option<TfaCallback>,
+    tfa_ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = SendPtr(tfa_ctx);
+    let res = (|| -> Result<LoginInfo, String> {
+        let email_s = cstr_to_string(email, "email")?.trim().to_lowercase();
+        let pass_s = cstr_to_string(password, "password")?;
+        let raw_anisette = if anisette_url.is_null() {
+            "https://ani.sidestore.io".to_string()
+        } else {
+            cstr_to_string(anisette_url, "anisette_url")?
+        };
+        let anisette_s = if raw_anisette.starts_with("http://") || raw_anisette.starts_with("https://") {
+            raw_anisette
+        } else {
+            format!("https://{raw_anisette}")
+        };
+
+        let storage_for_anisette = make_storage()?;
+        let storage_for_sideloader = make_storage()?;
+        let rt = runtime()?;
+
+        let (sideloader, team_id, team_name) = rt.block_on(async move {
+            let tfa_closure = move |params: TwoFactorCallbackParams| {
+                let cb = tfa_cb;
+                let cb_ctx = ctx;
+                async move {
+                    let cb_ctx = cb_ctx;
+                    let Some(callback) = cb else {
+                        return Ok(TwoFactorCallbackResponse::Abort);
+                    };
+                    let params_json = serde_json::to_string(&params).unwrap_or_else(|_| "{}".to_string());
+                    let c_params = CString::new(params_json).unwrap_or_else(|_| CString::new("{}").unwrap());
+                    let mut buf = vec![0u8; 64];
+                    let ok = callback(
+                        c_params.as_ptr(),
+                        buf.as_mut_ptr() as *mut c_char,
+                        buf.len(),
+                        cb_ctx.0,
+                    );
+                    if !ok {
+                        return Ok(TwoFactorCallbackResponse::Abort);
+                    }
+                    let c_out = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
+                    let code = c_out.to_string_lossy().trim().to_string();
+                    if code.is_empty() {
+                        Ok(TwoFactorCallbackResponse::Abort)
+                    } else {
+                        Ok(TwoFactorCallbackResponse::SubmitCode(code))
+                    }
+                }
+                .boxed()
+            };
+
+            let provider = RemoteV3AnisetteProvider::default()
+                .map_err(|e| format!("Error inicializando Anisette: {e}"))?
+                .set_serial_number("0".to_string())
+                .set_storage(storage_for_anisette)
+                .set_client_info_override(Some(AnisetteClientInfo {
+                    client_info:
+                        "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+                            .to_string(),
+                    user_agent: "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0".to_string(),
+                }))
+                .set_url(&anisette_s);
+
+            let mut account = AppleAccount::builder(&email_s)
+                .anisette_provider(provider)
+                .login(&pass_s, Box::new(tfa_closure))
+                .await
+                .map_err(|e| format!("Error al iniciar sesión en Apple ID: {e}"))?;
+
+            let dev_session = DeveloperSession::from_account(&mut account)
+                .await
+                .map_err(|e| format!("Error creando DeveloperSession: {e}"))?;
+
+            let max_certs = if auto_revoke_max_certs {
+                MaxCertsBehavior::Revoke
+            } else {
+                MaxCertsBehavior::Error
+            };
+
+            let mut sideloader: AppSideloader = SideloaderBuilder::new(dev_session, email_s.clone())
+                .machine_name("iLoaderIOS".to_string())
+                .storage(storage_for_sideloader)
+                .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
+                    ExtensionsBehavior::ReuseMain,
+                ))
+                .max_certs_behavior(max_certs)
+                .build();
+
+            let team = sideloader
+                .get_team()
+                .await
+                .map_err(|e| format!("No se pudo obtener el equipo Developer: {e}"))?;
+
+            let team_name = team.name.unwrap_or_else(|| team.team_id.clone());
+            Ok::<_, String>((sideloader, team.team_id, team_name))
+        })?;
+
+        let email_out = sideloader.get_email().to_string();
+        let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+        guard.sideloader = Some(sideloader);
+        guard.team_id = Some(team_id.clone());
+        guard.team_name = Some(team_name.clone());
+
+        Ok(LoginInfo {
+            email: email_out,
+            team_id,
+            team_name,
+        })
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_logged_in_as() -> *mut c_char {
+    let res = (|| -> Result<Option<LoginInfo>, String> {
+        let guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+        Ok(guard.sideloader.as_ref().map(|s| LoginInfo {
+            email: s.get_email().to_string(),
+            team_id: guard.team_id.clone().unwrap_or_default(),
+            team_name: guard.team_name.clone().unwrap_or_default(),
+        }))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_logout() -> *mut c_char {
+    let res = (|| -> Result<bool, String> {
+        let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+        guard.sideloader = None;
+        guard.team_id = None;
+        guard.team_name = None;
+        Ok(true)
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_reset_anisette() -> *mut c_char {
+    let res = (|| -> Result<bool, String> {
+        let dir = get_storage_dir()?;
+        if dir.exists() {
+            for entry in fs::read_dir(&dir).map_err(|e| format!("read_dir failed: {e}"))? {
+                let entry = entry.map_err(|e| format!("dir entry failed: {e}"))?;
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.contains("anisette") || name.contains("adi") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+        Ok(true)
+    })();
+    into_c_json(res)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CertInfo {
+    name: String,
+    certificate_id: String,
+    serial_number: String,
+    machine_name: String,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_list_certificates() -> *mut c_char {
+    let res = (|| -> Result<Vec<CertInfo>, String> {
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+        let rt = runtime()?;
+        let out = rt.block_on(async {
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            let certs = sl
+                .get_dev_session()
+                .list_all_development_certs(&team, None)
+                .await
+                .map_err(|e| format!("list_all_development_certs: {e}"))?;
+            Ok::<_, String>(
+                certs
+                    .into_iter()
+                    .map(|c| CertInfo {
+                        name: c.name.unwrap_or_default(),
+                        certificate_id: c.certificate_id.unwrap_or_default(),
+                        serial_number: c.serial_number.unwrap_or_default(),
+                        machine_name: c.machine_name.unwrap_or_default(),
+                    })
+                    .collect(),
+            )
+        });
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        out
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_revoke_certificate(serial_number: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<bool, String> {
+        let serial = cstr_to_string(serial_number, "serial_number")?;
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+        let rt = runtime()?;
+        let out = rt.block_on(async {
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            sl.get_dev_session()
+                .revoke_development_cert(&team, &serial, None)
+                .await
+                .map_err(|e| format!("revoke_development_cert: {e}"))?;
+            Ok::<_, String>(true)
+        });
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        out
+    })();
+    into_c_json(res)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppIdItem {
+    app_id_id: String,
+    name: String,
+    identifier: String,
+    expiration_date: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppIdsPayload {
+    available_quantity: i64,
+    max_quantity: i64,
+    app_ids: Vec<AppIdItem>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_list_app_ids() -> *mut c_char {
+    let res = (|| -> Result<AppIdsPayload, String> {
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+        let rt = runtime()?;
+        let out = rt.block_on(async {
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            let resp = sl
+                .get_dev_session()
+                .list_app_ids(&team, None)
+                .await
+                .map_err(|e| format!("list_app_ids: {e}"))?;
+            Ok::<_, String>(AppIdsPayload {
+                available_quantity: resp.available_quantity.unwrap_or(0) as i64,
+                max_quantity: resp.max_quantity.unwrap_or(0) as i64,
+                app_ids: resp
+                    .app_ids
+                    .into_iter()
+                    .map(|a| AppIdItem {
+                        app_id_id: a.app_id_id,
+                        name: a.name,
+                        identifier: a.identifier,
+                        expiration_date: a
+                            .expiration_date
+                            .map(|d| format!("{d:?}"))
+                            .unwrap_or_default(),
+                    })
+                    .collect(),
+            })
+        });
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        out
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_delete_app_id(app_id_id: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<bool, String> {
+        let id = cstr_to_string(app_id_id, "app_id_id")?;
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+        let rt = runtime()?;
+        let out = rt.block_on(async {
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            sl.get_dev_session()
+                .delete_app_id(&team, &id, None)
+                .await
+                .map_err(|e| format!("delete_app_id: {e}"))?;
+            Ok::<_, String>(true)
+        });
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        out
+    })();
+    into_c_json(res)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SignResult {
+    signed_ipa_path: String,
+    app_name: String,
+    bundle_id: String,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_sign_ipa(
+    ipa_path: *const c_char,
+    out_ipa_path: *const c_char,
+    increased_memory_limit: bool,
+    progress_cb: Option<ProgressCallback>,
+    progress_ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = SendPtr(progress_ctx);
+    let res = (|| -> Result<SignResult, String> {
+        let src = cstr_to_string(ipa_path, "ipa_path")?;
+        let dst = cstr_to_string(out_ipa_path, "out_ipa_path")?;
+        let meta = inspect_ipa_file(Path::new(&src))?;
+
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+
+        let rt = runtime()?;
+        emit_progress(progress_cb, ctx, 0.05, "Preparando firma del IPA…");
+
+        let signed_res = rt.block_on(async {
+            let cb_fn = move |p: f32| {
+                emit_progress(progress_cb, ctx, (p * 0.80).clamp(0.05, 0.85), "Firmando binarios y perfil…");
+                std::future::ready(())
+            };
+            let (signed_app_dir, _special) = sl
+                .sign_app(
+                    PathBuf::from(&src),
+                    None,
+                    increased_memory_limit,
+                    Some(cb_fn),
+                    None,
+                    None,
+                )
+                .await
+                .map_err(|e| format!("Error al firmar IPA: {e}"))?;
+
+            emit_progress(progress_cb, ctx, 0.90, "Empaquetando IPA firmado…");
+            zip_app_bundle_to_ipa(&signed_app_dir, Path::new(&dst))?;
+            let _ = fs::remove_dir_all(&signed_app_dir);
+            emit_progress(progress_cb, ctx, 1.0, "IPA firmado listo");
+            Ok::<_, String>(())
+        });
+
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        signed_res?;
+
+        let final_meta = inspect_ipa_file(Path::new(&dst)).unwrap_or(meta);
+        Ok(SignResult {
+            signed_ipa_path: dst,
+            app_name: final_meta.app_name,
+            bundle_id: final_meta.bundle_id,
+        })
+    })();
+    into_c_json(res)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallResult {
+    installed: bool,
+    app_name: String,
+    bundle_id: String,
+    device_name: String,
+    device_udid: String,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_install_ipa(
+    ipa_path: *const c_char,
+    pairing_path: *const c_char,
+    host_ip: *const c_char,
+    increased_memory_limit: bool,
+    progress_cb: Option<ProgressCallback>,
+    progress_ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = SendPtr(progress_ctx);
+    let res = (|| -> Result<InstallResult, String> {
+        let src = cstr_to_string(ipa_path, "ipa_path")?;
+        let pair_p = cstr_to_string(pairing_path, "pairing_path")?;
+        let ip = if host_ip.is_null() {
+            "10.7.0.1".to_string()
+        } else {
+            cstr_to_string(host_ip, "host_ip")?
+        };
+        let meta = inspect_ipa_file(Path::new(&src))?;
+        let (pairing, pairing_bytes) = load_pairing(&pair_p)?;
+        let provider = make_tcp_provider(pairing, &ip)?;
+
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+
+        let rt = runtime()?;
+        emit_progress(progress_cb, ctx, 0.05, "Conectando al iPhone vía túnel loopback…");
+
+        let install_res = rt.block_on(async {
+            let dev = probe_device_async(&pair_p, &ip).await?;
+            emit_progress(progress_cb, ctx, 0.12, "Firmando e instalando app…");
+            let cb_fn = move |p: f32| {
+                emit_progress(progress_cb, ctx, (0.12 + p * 0.83).clamp(0.12, 0.95), "Firmando y transfiriendo…");
+                std::future::ready(())
+            };
+            sl.install_app(
+                &provider,
+                PathBuf::from(&src),
+                increased_memory_limit,
+                Some(cb_fn),
+                Some(&pairing_bytes),
+            )
+            .await
+            .map_err(|e| format!("Error instalando en el iPhone: {e}"))?;
+            emit_progress(progress_cb, ctx, 1.0, "Instalación completada");
+            Ok::<_, String>(dev)
+        });
+
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        let dev = install_res?;
+
+        Ok(InstallResult {
+            installed: true,
+            app_name: meta.app_name,
+            bundle_id: meta.bundle_id,
+            device_name: dev.name,
+            device_udid: dev.udid,
+        })
+    })();
+    into_c_json(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    fn parse_and_free(ptr: *mut c_char) -> serde_json::Value {
+        assert!(!ptr.is_null());
+        let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        iloader_free_string(ptr);
+        serde_json::from_str(&s).unwrap()
+    }
+
+    #[test]
+    fn version_and_null_guards() {
+        let v = parse_and_free(iloader_version());
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["data"]["version"], "0.1.0");
+
+        let err = parse_and_free(iloader_inspect_ipa(std::ptr::null()));
+        assert_eq!(err["ok"], false);
+        assert!(err["error"].as_str().unwrap().contains("Missing"));
+    }
+
+    #[test]
+    fn zip_and_inspect_ipa_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("iloader_ios_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let app_dir = tmp.join("Demo.app");
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let mut dict = plist::Dictionary::new();
+        dict.insert("CFBundleIdentifier".into(), plist::Value::String("dev.isyco.demo".into()));
+        dict.insert("CFBundleDisplayName".into(), plist::Value::String("Demo App".into()));
+        dict.insert("CFBundleShortVersionString".into(), plist::Value::String("1.2.3".into()));
+        dict.insert("CFBundleVersion".into(), plist::Value::String("42".into()));
+        dict.insert("MinimumOSVersion".into(), plist::Value::String("16.0".into()));
+        dict.insert("CFBundleExecutable".into(), plist::Value::String("Demo".into()));
+        plist::Value::Dictionary(dict)
+            .to_file_binary(app_dir.join("Info.plist"))
+            .unwrap();
+        fs::write(app_dir.join("Demo"), b"fake-macho").unwrap();
+
+        let ipa_path = tmp.join("Demo.ipa");
+        zip_app_bundle_to_ipa(&app_dir, &ipa_path).unwrap();
+
+        let meta = inspect_ipa_file(&ipa_path).unwrap();
+        assert_eq!(meta.app_name, "Demo App");
+        assert_eq!(meta.bundle_id, "dev.isyco.demo");
+        assert_eq!(meta.short_version, "1.2.3");
+        assert_eq!(meta.version, "42");
+        assert_eq!(meta.min_os, "16.0");
+        assert_eq!(meta.executable, "Demo");
+        assert!(meta.size_bytes > 0);
+
+        let c_path = CString::new(ipa_path.to_str().unwrap()).unwrap();
+        let json = parse_and_free(iloader_inspect_ipa(c_path.as_ptr()));
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["data"]["bundleId"], "dev.isyco.demo");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

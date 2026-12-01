@@ -1,0 +1,4 @@
+module CiLoaderCore {
+    header "../../rust-core/include/iloader_ios.h"
+    export *
+}

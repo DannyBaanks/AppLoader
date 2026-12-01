@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+.xtool/
+xtool/
+*.ipa
+*.app
+rust-core/target/
+.DS_Store

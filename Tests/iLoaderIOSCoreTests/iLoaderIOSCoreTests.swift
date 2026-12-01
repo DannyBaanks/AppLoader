@@ -18,6 +18,12 @@ final class iLoaderIOSCoreTests: XCTestCase {
         XCTAssertThrowsError(try ApiEnvelope<LoginInfo>.decode(errJSON)) { err in
             XCTAssertEqual(err as? CoreError, .backend("Credenciales inválidas"))
         }
+
+        let nullDataJSON = """
+        {"ok":true,"data":null}
+        """
+        XCTAssertNil(try ApiEnvelope<LoginInfo>.decodeOptional(nullDataJSON))
+        XCTAssertNil(try ApiEnvelope<LoginInfo>.decodeOptional("{\"ok\":true}"))
     }
 
     func testDecodeIpaMetadataAndFormatting() throws {

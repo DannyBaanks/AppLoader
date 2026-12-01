@@ -20,9 +20,9 @@ public struct ApiEnvelope<T: Decodable>: Decodable {
         guard let raw = json.data(using: .utf8) else {
             throw CoreError.invalidUTF8
         }
-        let env = try JSONDecoder().decode(ApiEnvelope<T?>.self, from: raw)
+        let env = try JSONDecoder().decode(ApiEnvelope<T>.self, from: raw)
         if env.ok {
-            return env.data ?? nil
+            return env.data
         }
         throw CoreError.backend(env.error ?? "Error desconocido del motor Rust")
     }

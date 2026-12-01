@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import iLoaderIOSCore
 
 struct PendingTwoFactorPrompt: Identifiable {
@@ -26,7 +27,11 @@ final class AppViewModel: ObservableObject {
     @Published var selectedIpaMeta: IpaMetadata?
     @Published var lastSignedIpaURL: URL?
 
-    @Published var isBusy: Bool = false
+    @Published var isBusy: Bool = false {
+        didSet {
+            UIApplication.shared.isIdleTimerDisabled = isBusy
+        }
+    }
     @Published var progressValue: Float = 0
     @Published var progressStage: String = ""
 

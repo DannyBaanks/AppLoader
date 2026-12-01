@@ -10,6 +10,8 @@ use std::{
 use futures::FutureExt;
 use idevice::{
     IdeviceService,
+    afc::{AfcClient, opcode::AfcFopenMode},
+    installation_proxy::InstallationProxyClient,
     lockdown::LockdownClient,
     pairing_file::PairingFile,
     provider::TcpProvider,
@@ -298,6 +300,7 @@ pub fn zip_app_bundle_to_ipa(app_dir: &Path, out_ipa_path: &Path) -> Result<(), 
 
                 let opts = SimpleFileOptions::default()
                     .compression_method(CompressionMethod::Deflated)
+                    .compression_level(Some(1))
                     .unix_permissions(mode);
                 zip.start_file(&zip_path, opts)
                     .map_err(|e| format!("zip start_file failed: {e}"))?;
@@ -955,20 +958,113 @@ pub extern "C" fn iloader_install_ipa(
 
         let install_res = rt.block_on(async {
             let dev = probe_device_async(&pair_p, &ip).await?;
-            emit_progress(progress_cb, ctx, 0.12, "Firmando e instalando app…");
+            emit_progress(progress_cb, ctx, 0.10, "Firmando app con Apple ID…");
             let cb_fn = move |p: f32| {
-                emit_progress(progress_cb, ctx, (0.12 + p * 0.83).clamp(0.12, 0.95), "Firmando y transfiriendo…");
+                emit_progress(
+                    progress_cb,
+                    ctx,
+                    (0.10 + p * 0.30).clamp(0.10, 0.40),
+                    "Firmando Mach-O y perfil…",
+                );
                 std::future::ready(())
             };
-            sl.install_app(
-                &provider,
-                PathBuf::from(&src),
-                increased_memory_limit,
-                Some(cb_fn),
-                Some(&pairing_bytes),
-            )
-            .await
-            .map_err(|e| format!("Error instalando en el iPhone: {e}"))?;
+            let (signed_app_dir, _special) = sl
+                .sign_app(
+                    PathBuf::from(&src),
+                    None,
+                    increased_memory_limit,
+                    Some(cb_fn),
+                    Some(&pairing_bytes),
+                    Some(dev.udid.as_str()),
+                )
+                .await
+                .map_err(|e| format!("Error al firmar app: {e}"))?;
+
+            emit_progress(progress_cb, ctx, 0.42, "Empaquetando IPA firmado…");
+            let staging_dir = get_storage_dir()?.join("staging");
+            fs::create_dir_all(&staging_dir)
+                .map_err(|e| format!("No se pudo crear staging dir: {e}"))?;
+            let staged_ipa = staging_dir.join("iLoaderStaging.ipa");
+            let _ = fs::remove_file(&staged_ipa);
+            zip_app_bundle_to_ipa(&signed_app_dir, &staged_ipa)?;
+            let _ = fs::remove_dir_all(&signed_app_dir);
+
+            let total_bytes = fs::metadata(&staged_ipa)
+                .map(|m| m.len().max(1))
+                .unwrap_or(1);
+
+            emit_progress(progress_cb, ctx, 0.48, "Subiendo IPA al iPhone (64 KB chunks)…");
+            let mut afc = AfcClient::connect(&provider)
+                .await
+                .map_err(|e| format!("Error conectando AFC: {e}"))?;
+            let _ = afc.mk_dir("PublicStaging").await;
+            let remote_ipa = "PublicStaging/iLoaderStaging.ipa";
+            let _ = afc.remove(remote_ipa).await;
+            let mut remote_file = afc
+                .open(remote_ipa, AfcFopenMode::WrOnly)
+                .await
+                .map_err(|e| format!("Error abriendo staging AFC: {e}"))?;
+
+            let mut local_file = fs::File::open(&staged_ipa)
+                .map_err(|e| format!("No se pudo abrir IPA temporal: {e}"))?;
+            // 64 KB chunks to stay well inside iOS StosVPN NEPacketTunnelProvider 50 MB RAM limit
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut sent: u64 = 0;
+            let mut last_pct: u32 = 0;
+            loop {
+                let n = local_file
+                    .read(&mut buf)
+                    .map_err(|e| format!("Error leyendo IPA temporal: {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                remote_file
+                    .write_entire(&buf[..n])
+                    .await
+                    .map_err(|e| format!("Error transfiriendo por AFC: {e}"))?;
+                sent += n as u64;
+                let pct = ((sent * 100) / total_bytes) as u32;
+                if pct != last_pct {
+                    last_pct = pct;
+                    let prog = 0.48 + (sent as f32 / total_bytes as f32) * 0.27;
+                    emit_progress(
+                        progress_cb,
+                        ctx,
+                        prog.clamp(0.48, 0.75),
+                        "Transfiriendo IPA por túnel local…",
+                    );
+                }
+                tokio::task::yield_now().await;
+            }
+            drop(remote_file);
+            let _ = fs::remove_file(&staged_ipa);
+
+            emit_progress(progress_cb, ctx, 0.76, "Instalando app en iOS…");
+            let mut instproxy = InstallationProxyClient::connect(&provider)
+                .await
+                .map_err(|e| format!("Error conectando installation_proxy: {e}"))?;
+            let mut opts = plist::Dictionary::new();
+            opts.insert("PackageType".to_string(), plist::Value::String("Developer".to_string()));
+            instproxy
+                .install_with_callback(
+                    remote_ipa,
+                    Some(plist::Value::Dictionary(opts)),
+                    move |(percentage, _)| {
+                        let prog = 0.76 + (percentage as f32 / 100.0) * 0.23;
+                        emit_progress(
+                            progress_cb,
+                            ctx,
+                            prog.clamp(0.76, 0.99),
+                            "Instalando y verificando en iOS…",
+                        );
+                        std::future::ready(())
+                    },
+                    (),
+                )
+                .await
+                .map_err(|e| format!("Error en installation_proxy: {e}"))?;
+
+            let _ = afc.remove(remote_ipa).await;
             emit_progress(progress_cb, ctx, 1.0, "Instalación completada");
             Ok::<_, String>(dev)
         });

@@ -60,6 +60,7 @@ struct SettingsTabView: View {
                             Text(diag.detail)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
+                                .textSelection(.enabled)
                         }
                     }
 

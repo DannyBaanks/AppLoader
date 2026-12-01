@@ -161,7 +161,7 @@ enum ContainerHostBridge {
 
     static func runJITLessDylibTest(signedDylibPath: String) -> JITLessDiagnosticResult {
         #if APPLOADER_LIVECONTAINER
-        var detailBuf = [CChar](repeating: 0, count: 512)
+        var detailBuf = [CChar](repeating: 0, count: 2048)
         let rc = signedDylibPath.withCString { ptr in
             al_run_jitless_dylib_test(ptr, &detailBuf, detailBuf.count)
         }

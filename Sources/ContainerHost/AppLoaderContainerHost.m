@@ -11,6 +11,9 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <mach-o/loader.h>
 #import <signal.h>
 #import <unistd.h>
 #import "FoundationPrivate.h"
@@ -113,6 +116,72 @@ int al_patch_macho_for_container(
     }
 }
 
+static NSString *al_probe_macho_lv(const char *path) {
+    __block BOOL foundArm64 = NO;
+    __block int addRc = -999;
+    __block int addErr = 0;
+    __block int lvRc = -999;
+    __block int lvErr = 0;
+    __block NSString *lvMsg = @"";
+    __block uint32_t csOff = 0;
+    __block uint32_t csSize = 0;
+
+    NSString *parseErr = LCParseMachO(path, true, ^(const char *p, struct mach_header_64 *header, int fd, void *filePtr) {
+        if (foundArm64 || header->cputype != CPU_TYPE_ARM64) return;
+        foundArm64 = YES;
+
+        uint8_t *lcPtr = (uint8_t *)header + sizeof(struct mach_header_64);
+        struct linkedit_data_command *csCmd = NULL;
+        for (uint32_t i = 0; i < header->ncmds; i++) {
+            struct load_command *lc = (struct load_command *)lcPtr;
+            if (lc->cmd == LC_CODE_SIGNATURE) {
+                csCmd = (struct linkedit_data_command *)lc;
+                break;
+            }
+            lcPtr += lc->cmdsize;
+        }
+        if (!csCmd) {
+            lvMsg = @"no LC_CODE_SIGNATURE";
+            return;
+        }
+        csOff = csCmd->dataoff;
+        csSize = csCmd->datasize;
+
+        off_t sliceOffset = (off_t)((uint8_t *)header - (uint8_t *)filePtr);
+        fsignatures_t siginfo;
+        memset(&siginfo, 0, sizeof(siginfo));
+        siginfo.fs_file_start = sliceOffset;
+        siginfo.fs_blob_start = (void *)(uintptr_t)csCmd->dataoff;
+        siginfo.fs_blob_size = csCmd->datasize;
+        errno = 0;
+        addRc = fcntl(fd, F_ADDFILESIGS_RETURN, &siginfo);
+        addErr = (addRc == -1) ? errno : 0;
+
+        fchecklv_t checkInfo;
+        char messageBuffer[512];
+        memset(&checkInfo, 0, sizeof(checkInfo));
+        memset(messageBuffer, 0, sizeof(messageBuffer));
+        checkInfo.lv_error_message_size = sizeof(messageBuffer);
+        checkInfo.lv_error_message = messageBuffer;
+        checkInfo.lv_file_start = sliceOffset;
+        errno = 0;
+        lvRc = fcntl(fd, F_CHECK_LV, &checkInfo);
+        lvErr = (lvRc == -1) ? errno : 0;
+        if (messageBuffer[0] != '\0') {
+            lvMsg = [NSString stringWithUTF8String:messageBuffer] ?: @"";
+        }
+    });
+
+    if (parseErr != nil) {
+        return [NSString stringWithFormat:@"parseErr=%@", parseErr];
+    }
+    if (!foundArm64) {
+        return @"no arm64 slice";
+    }
+    return [NSString stringWithFormat:@"cs=0x%x+0x%x addSigs=%d(e=%d) checkLV=%d(e=%d) lvMsg=\"%@\"",
+            csOff, csSize, addRc, addErr, lvRc, lvErr, lvMsg];
+}
+
 int al_run_jitless_dylib_test(
     const char *signed_dylib_path,
     char *detail_buf,
@@ -127,7 +196,37 @@ int al_run_jitless_dylib_test(
         void *handle = dlopen(signed_dylib_path, RTLD_NOW);
         if (!handle) {
             const char *err = dlerror();
-            copy_cstr(err ? err : "dlopen returned NULL", detail_buf, detail_cap);
+            NSString *dlErrStr = err ? [NSString stringWithUTF8String:err] : @"dlopen returned NULL";
+            NSString *rustProbe = al_probe_macho_lv(signed_dylib_path);
+
+            // Control A/B: probar copia SIN modificar de Frameworks/TestJITLess.dylib (firmada con el cert del host)
+            NSString *ctrlSummary = @"ctrl=skipped";
+            NSString *bundled = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/TestJITLess.dylib"];
+            NSString *signedDir = [[NSString stringWithUTF8String:signed_dylib_path] stringByDeletingLastPathComponent];
+            NSString *ctrlPath = [signedDir stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"TestJITLess_hostctrl_%ld.dylib", (long)time(NULL)]];
+            if ([NSFileManager.defaultManager fileExistsAtPath:bundled]) {
+                [NSFileManager.defaultManager removeItemAtPath:ctrlPath error:nil];
+                if ([NSFileManager.defaultManager copyItemAtPath:bundled toPath:ctrlPath error:nil]) {
+                    NSString *ctrlLV = al_probe_macho_lv(ctrlPath.UTF8String);
+                    unsetenv("LC_JITLESS_TEST_LOADED");
+                    void *ch = dlopen(ctrlPath.UTF8String, RTLD_NOW);
+                    const char *cerr = ch ? NULL : dlerror();
+                    const char *cflag = getenv("LC_JITLESS_TEST_LOADED");
+                    BOOL cLoaded = (ch != NULL && cflag != NULL && strcmp(cflag, "1") == 0);
+                    ctrlSummary = [NSString stringWithFormat:@"hostCtrl(%@) dlopen=%@",
+                                   ctrlLV,
+                                   cLoaded ? @"PASS(LC_JITLESS_TEST_LOADED=1)" :
+                                   (ch ? @"LOADED_NO_CTOR" : (cerr ? [NSString stringWithUTF8String:cerr] : @"FAIL"))];
+                    [NSFileManager.defaultManager removeItemAtPath:ctrlPath error:nil];
+                }
+            }
+
+            NSString *full = [NSString stringWithFormat:@"[KERNEL rust] %@\n[KERNEL %@]\ndlopen: %@",
+                              rustProbe, ctrlSummary, dlErrStr];
+            NSString *reportPath = [signedDir stringByAppendingPathComponent:@"last_lc04_report.txt"];
+            [full writeToFile:reportPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            copy_cstr(full.UTF8String, detail_buf, detail_cap);
             return -2;
         }
         const char *flag = getenv("LC_JITLESS_TEST_LOADED");

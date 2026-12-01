@@ -11,6 +11,7 @@ use futures::FutureExt;
 use idevice::{
     IdeviceService,
     afc::{AfcClient, opcode::AfcFopenMode},
+    heartbeat::HeartbeatClient,
     installation_proxy::InstallationProxyClient,
     lockdown::LockdownClient,
     pairing_file::PairingFile,
@@ -993,78 +994,101 @@ pub extern "C" fn iloader_install_ipa(
                 .map(|m| m.len().max(1))
                 .unwrap_or(1);
 
-            emit_progress(progress_cb, ctx, 0.48, "Subiendo IPA al iPhone (64 KB chunks)…");
-            let mut afc = AfcClient::connect(&provider)
+            emit_progress(progress_cb, ctx, 0.46, "Iniciando heartbeat con el iPhone…");
+            let hb_client = HeartbeatClient::connect(&provider)
                 .await
-                .map_err(|e| format!("Error conectando AFC: {e}"))?;
-            let _ = afc.mk_dir("PublicStaging").await;
-            let remote_ipa = "PublicStaging/iLoaderStaging.ipa";
-            let _ = afc.remove(remote_ipa).await;
-            let mut remote_file = afc
-                .open(remote_ipa, AfcFopenMode::WrOnly)
-                .await
-                .map_err(|e| format!("Error abriendo staging AFC: {e}"))?;
-
-            let mut local_file = fs::File::open(&staged_ipa)
-                .map_err(|e| format!("No se pudo abrir IPA temporal: {e}"))?;
-            // 64 KB chunks to stay well inside iOS StosVPN NEPacketTunnelProvider 50 MB RAM limit
-            let mut buf = vec![0u8; 64 * 1024];
-            let mut sent: u64 = 0;
-            let mut last_pct: u32 = 0;
-            loop {
-                let n = local_file
-                    .read(&mut buf)
-                    .map_err(|e| format!("Error leyendo IPA temporal: {e}"))?;
-                if n == 0 {
-                    break;
+                .map_err(|e| format!("Error iniciando heartbeat (com.apple.mobile.heartbeat): {e}"))?;
+            let hb_task = tokio::spawn(async move {
+                let mut hb = hb_client;
+                let mut interval = 15u64;
+                while let Ok(next) = hb.get_marco(interval + 10).await {
+                    interval = next.max(5);
+                    if hb.send_polo().await.is_err() {
+                        break;
+                    }
                 }
-                remote_file
-                    .write_entire(&buf[..n])
+            });
+
+            let transfer_and_install: Result<(), String> = async {
+                emit_progress(progress_cb, ctx, 0.48, "Subiendo IPA al iPhone (64 KB chunks)…");
+                let mut afc = AfcClient::connect(&provider)
                     .await
-                    .map_err(|e| format!("Error transfiriendo por AFC: {e}"))?;
-                sent += n as u64;
-                let pct = ((sent * 100) / total_bytes) as u32;
-                if pct != last_pct {
-                    last_pct = pct;
-                    let prog = 0.48 + (sent as f32 / total_bytes as f32) * 0.27;
-                    emit_progress(
-                        progress_cb,
-                        ctx,
-                        prog.clamp(0.48, 0.75),
-                        "Transfiriendo IPA por túnel local…",
-                    );
-                }
-                tokio::task::yield_now().await;
-            }
-            drop(remote_file);
-            let _ = fs::remove_file(&staged_ipa);
+                    .map_err(|e| format!("Error conectando AFC: {e}"))?;
+                let _ = afc.mk_dir("PublicStaging").await;
+                let remote_ipa = "PublicStaging/iLoaderStaging.ipa";
+                let _ = afc.remove(remote_ipa).await;
+                let mut remote_file = afc
+                    .open(remote_ipa, AfcFopenMode::WrOnly)
+                    .await
+                    .map_err(|e| format!("Error abriendo staging AFC: {e}"))?;
 
-            emit_progress(progress_cb, ctx, 0.76, "Instalando app en iOS…");
-            let mut instproxy = InstallationProxyClient::connect(&provider)
-                .await
-                .map_err(|e| format!("Error conectando installation_proxy: {e}"))?;
-            let mut opts = plist::Dictionary::new();
-            opts.insert("PackageType".to_string(), plist::Value::String("Developer".to_string()));
-            instproxy
-                .install_with_callback(
-                    remote_ipa,
-                    Some(plist::Value::Dictionary(opts)),
-                    move |(percentage, _)| {
-                        let prog = 0.76 + (percentage as f32 / 100.0) * 0.23;
+                let mut local_file = fs::File::open(&staged_ipa)
+                    .map_err(|e| format!("No se pudo abrir IPA temporal: {e}"))?;
+                // 64 KB chunks to stay well inside iOS StosVPN NEPacketTunnelProvider 50 MB RAM limit
+                let mut buf = vec![0u8; 64 * 1024];
+                let mut sent: u64 = 0;
+                let mut last_pct: u32 = 0;
+                loop {
+                    let n = local_file
+                        .read(&mut buf)
+                        .map_err(|e| format!("Error leyendo IPA temporal: {e}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    remote_file
+                        .write_entire(&buf[..n])
+                        .await
+                        .map_err(|e| format!("Error transfiriendo por AFC: {e}"))?;
+                    sent += n as u64;
+                    let pct = ((sent * 100) / total_bytes) as u32;
+                    if pct != last_pct {
+                        last_pct = pct;
+                        let prog = 0.48 + (sent as f32 / total_bytes as f32) * 0.27;
                         emit_progress(
                             progress_cb,
                             ctx,
-                            prog.clamp(0.76, 0.99),
-                            "Instalando y verificando en iOS…",
+                            prog.clamp(0.48, 0.75),
+                            "Transfiriendo IPA por túnel local…",
                         );
-                        std::future::ready(())
-                    },
-                    (),
-                )
-                .await
-                .map_err(|e| format!("Error en installation_proxy: {e}"))?;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                drop(remote_file);
+                let _ = fs::remove_file(&staged_ipa);
 
-            let _ = afc.remove(remote_ipa).await;
+                emit_progress(progress_cb, ctx, 0.76, "Instalando app en iOS…");
+                let mut instproxy = InstallationProxyClient::connect(&provider)
+                    .await
+                    .map_err(|e| format!("Error conectando installation_proxy: {e}"))?;
+                let mut opts = plist::Dictionary::new();
+                opts.insert("PackageType".to_string(), plist::Value::String("Developer".to_string()));
+                instproxy
+                    .install_with_callback(
+                        remote_ipa,
+                        Some(plist::Value::Dictionary(opts)),
+                        move |(percentage, _)| {
+                            let prog = 0.76 + (percentage as f32 / 100.0) * 0.23;
+                            emit_progress(
+                                progress_cb,
+                                ctx,
+                                prog.clamp(0.76, 0.99),
+                                "Instalando y verificando en iOS…",
+                            );
+                            std::future::ready(())
+                        },
+                        (),
+                    )
+                    .await
+                    .map_err(|e| format!("Error en installation_proxy: {e}"))?;
+
+                let _ = afc.remove(remote_ipa).await;
+                Ok(())
+            }
+            .await;
+
+            hb_task.abort();
+            let _ = fs::remove_file(&staged_ipa);
+            transfer_and_install?;
             emit_progress(progress_cb, ctx, 1.0, "Instalación completada");
             Ok::<_, String>(dev)
         });

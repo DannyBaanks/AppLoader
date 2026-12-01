@@ -2,17 +2,36 @@ import Foundation
 
 public struct AppLibraryState: Codable, Equatable, Sendable {
     public var settings: SideloadSettings
+    public var renewalSettings: RenewalSettings
     public var installedApps: [InstalledAppRecord]
     public var pairingFilePath: String?
+    public var pendingSelfRenewal: SelfRenewalCheckpoint?
 
     public init(
         settings: SideloadSettings = SideloadSettings(),
+        renewalSettings: RenewalSettings = RenewalSettings(),
         installedApps: [InstalledAppRecord] = [],
-        pairingFilePath: String? = nil
+        pairingFilePath: String? = nil,
+        pendingSelfRenewal: SelfRenewalCheckpoint? = nil
     ) {
         self.settings = settings
+        self.renewalSettings = renewalSettings
         self.installedApps = installedApps
         self.pairingFilePath = pairingFilePath
+        self.pendingSelfRenewal = pendingSelfRenewal
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case settings, renewalSettings, installedApps, pairingFilePath, pendingSelfRenewal
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.settings = try c.decodeIfPresent(SideloadSettings.self, forKey: .settings) ?? SideloadSettings()
+        self.renewalSettings = try c.decodeIfPresent(RenewalSettings.self, forKey: .renewalSettings) ?? RenewalSettings()
+        self.installedApps = try c.decodeIfPresent([InstalledAppRecord].self, forKey: .installedApps) ?? []
+        self.pairingFilePath = try c.decodeIfPresent(String.self, forKey: .pairingFilePath)
+        self.pendingSelfRenewal = try c.decodeIfPresent(SelfRenewalCheckpoint.self, forKey: .pendingSelfRenewal)
     }
 }
 
@@ -52,11 +71,24 @@ public final class AppLibraryStore {
     public func upsertInstalledApp(_ record: InstalledAppRecord) throws -> AppLibraryState {
         var state = load()
         if let idx = state.installedApps.firstIndex(where: { $0.bundleId == record.bundleId }) {
-            state.installedApps[idx] = record
+            var merged = record
+            // Preservar autorización individual de autorrenovación si ya existía
+            if !record.autoRenewAuthorized && state.installedApps[idx].autoRenewAuthorized {
+                merged.autoRenewAuthorized = true
+            }
+            if state.installedApps[idx].isSelfApp {
+                merged.isSelfApp = true
+            }
+            state.installedApps[idx] = merged
         } else {
             state.installedApps.insert(record, at: 0)
         }
-        state.installedApps.sort { $0.signedAt > $1.signedAt }
+        state.installedApps.sort { lhs, rhs in
+            if lhs.isSelfApp != rhs.isSelfApp {
+                return lhs.isSelfApp
+            }
+            return lhs.signedAt > rhs.signedAt
+        }
         try save(state)
         return state
     }

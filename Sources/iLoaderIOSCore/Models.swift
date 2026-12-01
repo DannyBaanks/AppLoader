@@ -13,7 +13,7 @@ public struct ApiEnvelope<T: Decodable>: Decodable {
         if env.ok, let data = env.data {
             return data
         }
-        throw CoreError.backend(env.error ?? "Error desconocido del motor Rust")
+        throw CoreError.backend(ErrorTranslator.humanize(env.error ?? "Error desconocido del motor Rust"))
     }
 
     public static func decodeOptional(_ json: String) throws -> T? {
@@ -24,7 +24,7 @@ public struct ApiEnvelope<T: Decodable>: Decodable {
         if env.ok {
             return env.data
         }
-        throw CoreError.backend(env.error ?? "Error desconocido del motor Rust")
+        throw CoreError.backend(ErrorTranslator.humanize(env.error ?? "Error desconocido del motor Rust"))
     }
 }
 
@@ -119,6 +119,14 @@ public struct SignResult: Codable, Equatable, Sendable {
     public let signedIpaPath: String
     public let appName: String
     public let bundleId: String
+    public let expiresAt: String?
+
+    public init(signedIpaPath: String, appName: String, bundleId: String, expiresAt: String? = nil) {
+        self.signedIpaPath = signedIpaPath
+        self.appName = appName
+        self.bundleId = bundleId
+        self.expiresAt = expiresAt
+    }
 }
 
 public struct InstallResult: Codable, Equatable, Sendable {
@@ -127,17 +135,40 @@ public struct InstallResult: Codable, Equatable, Sendable {
     public let bundleId: String
     public let deviceName: String
     public let deviceUdid: String
+    public let expiresAt: String?
+
+    public init(
+        installed: Bool,
+        appName: String,
+        bundleId: String,
+        deviceName: String,
+        deviceUdid: String,
+        expiresAt: String? = nil
+    ) {
+        self.installed = installed
+        self.appName = appName
+        self.bundleId = bundleId
+        self.deviceName = deviceName
+        self.deviceUdid = deviceUdid
+        self.expiresAt = expiresAt
+    }
 }
 
 public struct InstalledAppRecord: Codable, Equatable, Identifiable, Sendable {
     public var id: String { bundleId }
     public let bundleId: String
-    public let appName: String
-    public let version: String
-    public let ipaLocalPath: String
-    public let signedAt: Date
-    public let expiresAt: Date
-    public let increasedMemoryLimit: Bool
+    public var appName: String
+    public var version: String
+    public var ipaLocalPath: String
+    public var signedAt: Date
+    public var expiresAt: Date
+    public var expiryIsFromProfile: Bool
+    public var increasedMemoryLimit: Bool
+    public var autoRenewAuthorized: Bool
+    public var isSelfApp: Bool
+    public var lastAttemptAt: Date?
+    public var lastAttemptResult: RenewalOutcome
+    public var nextCheckAt: Date?
 
     public init(
         bundleId: String,
@@ -145,17 +176,57 @@ public struct InstalledAppRecord: Codable, Equatable, Identifiable, Sendable {
         version: String,
         ipaLocalPath: String,
         signedAt: Date = Date(),
+        expiresAt: Date? = nil,
         validityDays: Int = 7,
-        increasedMemoryLimit: Bool = false
+        expiryIsFromProfile: Bool = false,
+        increasedMemoryLimit: Bool = false,
+        autoRenewAuthorized: Bool = false,
+        isSelfApp: Bool = false,
+        lastAttemptAt: Date? = nil,
+        lastAttemptResult: RenewalOutcome = .never,
+        nextCheckAt: Date? = nil
     ) {
         self.bundleId = bundleId
         self.appName = appName
         self.version = version
         self.ipaLocalPath = ipaLocalPath
         self.signedAt = signedAt
-        self.expiresAt = Calendar.current.date(byAdding: .day, value: validityDays, to: signedAt)
-            ?? signedAt.addingTimeInterval(TimeInterval(validityDays * 86400))
+        if let realExpiry = expiresAt {
+            self.expiresAt = realExpiry
+        } else {
+            self.expiresAt = Calendar.current.date(byAdding: .day, value: validityDays, to: signedAt)
+                ?? signedAt.addingTimeInterval(TimeInterval(validityDays * 86400))
+        }
+        self.expiryIsFromProfile = expiryIsFromProfile
         self.increasedMemoryLimit = increasedMemoryLimit
+        self.autoRenewAuthorized = autoRenewAuthorized
+        self.isSelfApp = isSelfApp
+        self.lastAttemptAt = lastAttemptAt
+        self.lastAttemptResult = lastAttemptResult
+        self.nextCheckAt = nextCheckAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleId, appName, version, ipaLocalPath, signedAt, expiresAt
+        case expiryIsFromProfile, increasedMemoryLimit, autoRenewAuthorized
+        case isSelfApp, lastAttemptAt, lastAttemptResult, nextCheckAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.bundleId = try c.decode(String.self, forKey: .bundleId)
+        self.appName = try c.decode(String.self, forKey: .appName)
+        self.version = try c.decode(String.self, forKey: .version)
+        self.ipaLocalPath = try c.decode(String.self, forKey: .ipaLocalPath)
+        self.signedAt = try c.decode(Date.self, forKey: .signedAt)
+        self.expiresAt = try c.decode(Date.self, forKey: .expiresAt)
+        self.expiryIsFromProfile = try c.decodeIfPresent(Bool.self, forKey: .expiryIsFromProfile) ?? false
+        self.increasedMemoryLimit = try c.decodeIfPresent(Bool.self, forKey: .increasedMemoryLimit) ?? false
+        self.autoRenewAuthorized = try c.decodeIfPresent(Bool.self, forKey: .autoRenewAuthorized) ?? false
+        self.isSelfApp = try c.decodeIfPresent(Bool.self, forKey: .isSelfApp) ?? false
+        self.lastAttemptAt = try c.decodeIfPresent(Date.self, forKey: .lastAttemptAt)
+        self.lastAttemptResult = try c.decodeIfPresent(RenewalOutcome.self, forKey: .lastAttemptResult) ?? .never
+        self.nextCheckAt = try c.decodeIfPresent(Date.self, forKey: .nextCheckAt)
     }
 
     public func remainingSeconds(from now: Date = Date()) -> TimeInterval {
@@ -206,7 +277,7 @@ public struct SideloadSettings: Codable, Equatable, Sendable {
     public init(
         anisetteUrl: String = "https://mac-ani.jkcoxson.com",
         hostIp: String = "10.7.0.1",
-        autoRevokeMaxCerts: Bool = true,
+        autoRevokeMaxCerts: Bool = false,
         increasedMemoryLimit: Bool = false,
         savedEmail: String = ""
     ) {

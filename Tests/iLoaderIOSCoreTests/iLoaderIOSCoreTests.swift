@@ -53,6 +53,147 @@ final class iLoaderIOSCoreTests: XCTestCase {
         XCTAssertEqual(Validators.sanitizeFilename("My App (v1).ipa"), "My_App__v1_.ipa")
     }
 
+    func testErrorTranslatorHumanMessages() {
+        let disk = ErrorTranslator.humanize("APIInternalError NSPOSIXErrorDomain Code=28 \"No space left on device\"")
+        XCTAssertTrue(disk.contains("Sin espacio suficiente"))
+
+        let threeApps = ErrorTranslator.humanize("maximum number of installed apps reached (3 apps)")
+        XCTAssertTrue(threeApps.contains("límite de 3 apps"))
+
+        let certs = ErrorTranslator.humanize("Your account already has the maximum number of certificates (7460)")
+        XCTAssertTrue(certs.contains("no revoca certificados automáticamente"))
+
+        let vpn = ErrorTranslator.humanize("Error transfiriendo por AFC: device socket io failed")
+        XCTAssertTrue(vpn.contains("StosVPN"))
+
+        let anisette = ErrorTranslator.humanize("HTTP 401 Unauthorized for https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning")
+        XCTAssertTrue(anisette.contains("Anisette"))
+
+        let stripped = ErrorTranslator.humanize("Fallo raro\n├ /home/danny/.cargo/registry/src/isideload/foo.rs:12\nDetalle real")
+        XCTAssertFalse(stripped.contains(".cargo/registry"))
+        XCTAssertTrue(stripped.contains("Detalle real"))
+    }
+
+    func testProvisioningParserExtractsRealExpirationFromCMS() throws {
+        var data = Data([0x30, 0x82, 0x04, 0x00, 0x06, 0x09])
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>AppIDName</key>
+            <string>iLoaderIOS</string>
+            <key>TeamIdentifier</key>
+            <array><string>P6WK54T96J</string></array>
+            <key>UUID</key>
+            <string>11111111-2222-3333-4444-555555555555</string>
+            <key>CreationDate</key>
+            <date>2026-12-01T15:00:00Z</date>
+            <key>ExpirationDate</key>
+            <date>2026-12-08T15:00:00Z</date>
+        </dict>
+        </plist>
+        """
+        data.append(Data(xml.utf8))
+        data.append(Data([0xA0, 0x82, 0x01, 0xFF]))
+
+        let info = try XCTUnwrap(ProvisioningParser.parse(data: data))
+        XCTAssertEqual(info.appIDName, "iLoaderIOS")
+        XCTAssertEqual(info.teamIdentifier, "P6WK54T96J")
+        XCTAssertEqual(info.uuid, "11111111-2222-3333-4444-555555555555")
+
+        let expected = try XCTUnwrap(ProvisioningParser.parseISO8601("2026-12-08T15:00:00Z"))
+        XCTAssertEqual(info.expirationDate, expected)
+    }
+
+    func testRenewalPlannerOptInThresholdsAndSelfAppLast() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let selfApp = InstalledAppRecord(
+            bundleId: "dev.isyco.iloaderios",
+            appName: "iLoader",
+            version: "0.1.0",
+            ipaLocalPath: "/tmp/iLoaderIOS.ipa",
+            signedAt: now,
+            expiresAt: now.addingTimeInterval(20 * 3600), // vence en 20h
+            expiryIsFromProfile: true,
+            autoRenewAuthorized: true,
+            isSelfApp: true
+        )
+        let ytMusic = InstalledAppRecord(
+            bundleId: "com.google.ios.youtubemusic",
+            appName: "YouTube Music",
+            version: "9.34.4",
+            ipaLocalPath: "/tmp/ytm.ipa",
+            signedAt: now,
+            expiresAt: now.addingTimeInterval(36 * 3600), // vence en 36h
+            expiryIsFromProfile: true,
+            autoRenewAuthorized: true,
+            isSelfApp: false
+        )
+        let unauthorized = InstalledAppRecord(
+            bundleId: "dev.isyco.other",
+            appName: "Other",
+            version: "1.0",
+            ipaLocalPath: "/tmp/other.ipa",
+            signedAt: now,
+            expiresAt: now.addingTimeInterval(10 * 3600),
+            expiryIsFromProfile: true,
+            autoRenewAuthorized: false,
+            isSelfApp: false
+        )
+
+        // Desactivado por defecto => 0 apps pendientes
+        let defaultSettings = RenewalSettings()
+        XCTAssertFalse(defaultSettings.enabled)
+        XCTAssertTrue(RenewalPlanner.dueApps(apps: [selfApp, ytMusic, unauthorized], settings: defaultSettings, now: now).isEmpty)
+
+        // Activado con umbral 48h => ytMusic PRIMERO, selfApp AL FINAL, unauthorized excluida
+        let enabled48 = RenewalSettings(enabled: true, consentGrantedAt: now, thresholdHours: .h48)
+        let due48 = RenewalPlanner.dueApps(apps: [selfApp, ytMusic, unauthorized], settings: enabled48, now: now)
+        XCTAssertEqual(due48.map(\.bundleId), ["com.google.ios.youtubemusic", "dev.isyco.iloaderios"])
+
+        // Con umbral 24h => solo selfApp (20h <= 24h), ytMusic (36h) aún no vence
+        let enabled24 = RenewalSettings(enabled: true, consentGrantedAt: now, thresholdHours: .h24)
+        let due24 = RenewalPlanner.dueApps(apps: [selfApp, ytMusic, unauthorized], settings: enabled24, now: now)
+        XCTAssertEqual(due24.map(\.bundleId), ["dev.isyco.iloaderios"])
+    }
+
+    func testSelfRenewalPostRelaunchVerification() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let oldExpiry = t0.addingTimeInterval(24 * 3600)
+        let newExpiry = t0.addingTimeInterval(7 * 86400)
+        let checkpoint = SelfRenewalCheckpoint(bundleId: "dev.isyco.iloaderios", previousExpiresAt: oldExpiry, attemptedAt: t0)
+
+        let renewedProfile = ProvisioningProfileInfo(
+            appIDName: "iLoaderIOS",
+            teamIdentifier: "P6WK54T96J",
+            creationDate: t0,
+            expirationDate: newExpiry,
+            uuid: "new-uuid"
+        )
+        XCTAssertEqual(
+            RenewalPlanner.verifySelfRenewal(checkpoint: checkpoint, currentProfile: renewedProfile),
+            .confirmed(newExpiresAt: newExpiry)
+        )
+
+        let staleProfile = ProvisioningProfileInfo(
+            appIDName: "iLoaderIOS",
+            teamIdentifier: "P6WK54T96J",
+            creationDate: t0,
+            expirationDate: oldExpiry,
+            uuid: "old-uuid"
+        )
+        XCTAssertEqual(
+            RenewalPlanner.verifySelfRenewal(checkpoint: checkpoint, currentProfile: staleProfile),
+            .unchanged(currentExpiresAt: oldExpiry)
+        )
+        XCTAssertEqual(
+            RenewalPlanner.verifySelfRenewal(checkpoint: checkpoint, currentProfile: nil),
+            .profileUnreadable
+        )
+    }
+
     func testExpiryAndLibraryStoreRoundTrip() throws {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("iloader-core-test-\(UUID().uuidString)")
@@ -67,7 +208,8 @@ final class iLoaderIOSCoreTests: XCTestCase {
             ipaLocalPath: "/tmp/ISyMusic.ipa",
             signedAt: now,
             validityDays: 7,
-            increasedMemoryLimit: true
+            increasedMemoryLimit: true,
+            autoRenewAuthorized: true
         )
         XCTAssertEqual(rec.remainingDays(from: now), 7)
         XCTAssertFalse(rec.isExpired(at: now))
@@ -79,6 +221,7 @@ final class iLoaderIOSCoreTests: XCTestCase {
         let reloaded = store.load()
         XCTAssertEqual(reloaded.installedApps.first?.bundleId, "com.isyco.music")
         XCTAssertEqual(reloaded.installedApps.first?.increasedMemoryLimit, true)
+        XCTAssertEqual(reloaded.installedApps.first?.autoRenewAuthorized, true)
 
         let state2 = try store.removeInstalledApp(bundleId: "com.isyco.music")
         XCTAssertTrue(state2.installedApps.isEmpty)

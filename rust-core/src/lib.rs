@@ -848,6 +848,29 @@ struct SignResult {
     signed_ipa_path: String,
     app_name: String,
     bundle_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<String>,
+}
+
+fn parse_mobileprovision_expiration(raw: &[u8]) -> Option<String> {
+    let start = raw
+        .windows(6)
+        .position(|w| w == b"<plist")
+        .or_else(|| raw.windows(5).position(|w| w == b"<?xml"))?;
+    let end_rel = raw[start..]
+        .windows(8)
+        .position(|w| w == b"</plist>")?;
+    let xml_slice = &raw[start..start + end_rel + 8];
+    let val: plist::Value = plist::from_bytes(xml_slice).ok()?;
+    let dict = val.as_dictionary()?;
+    let date = dict.get("ExpirationDate")?.as_date()?;
+    Some(date.to_xml_format())
+}
+
+fn extract_app_dir_expiration(app_dir: &Path) -> Option<String> {
+    let mp = app_dir.join("embedded.mobileprovision");
+    let raw = fs::read(mp).ok()?;
+    parse_mobileprovision_expiration(&raw)
 }
 
 #[unsafe(no_mangle)]
@@ -892,23 +915,25 @@ pub extern "C" fn iloader_sign_ipa(
                 .await
                 .map_err(|e| format!("Error al firmar IPA: {e}"))?;
 
+            let expires_at = extract_app_dir_expiration(&signed_app_dir);
             emit_progress(progress_cb, ctx, 0.90, "Empaquetando IPA firmado…");
             zip_app_bundle_to_ipa(&signed_app_dir, Path::new(&dst))?;
             let _ = fs::remove_dir_all(&signed_app_dir);
             emit_progress(progress_cb, ctx, 1.0, "IPA firmado listo");
-            Ok::<_, String>(())
+            Ok::<_, String>(expires_at)
         });
 
         if let Ok(mut guard) = state().lock() {
             guard.sideloader = Some(sl);
         }
-        signed_res?;
+        let expires_at = signed_res?;
 
         let final_meta = inspect_ipa_file(Path::new(&dst)).unwrap_or(meta);
         Ok(SignResult {
             signed_ipa_path: dst,
             app_name: final_meta.app_name,
             bundle_id: final_meta.bundle_id,
+            expires_at,
         })
     })();
     into_c_json(res)
@@ -922,6 +947,8 @@ struct InstallResult {
     bundle_id: String,
     device_name: String,
     device_udid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<String>,
 }
 
 #[unsafe(no_mangle)]
@@ -981,6 +1008,7 @@ pub extern "C" fn iloader_install_ipa(
                 .await
                 .map_err(|e| format!("Error al firmar app: {e}"))?;
 
+            let expires_at = extract_app_dir_expiration(&signed_app_dir);
             emit_progress(progress_cb, ctx, 0.42, "Empaquetando IPA firmado…");
             let staging_dir = get_storage_dir()?.join("staging");
             fs::create_dir_all(&staging_dir)
@@ -1062,7 +1090,7 @@ pub extern "C" fn iloader_install_ipa(
                     .map_err(|e| format!("Error conectando installation_proxy: {e}"))?;
                 let mut opts = plist::Dictionary::new();
                 opts.insert("PackageType".to_string(), plist::Value::String("Developer".to_string()));
-                instproxy
+                let install_call = instproxy
                     .install_with_callback(
                         remote_ipa,
                         Some(plist::Value::Dictionary(opts)),
@@ -1079,9 +1107,10 @@ pub extern "C" fn iloader_install_ipa(
                         (),
                     )
                     .await
-                    .map_err(|e| format!("Error en installation_proxy: {e}"))?;
+                    .map_err(|e| format!("Error en installation_proxy: {e}"));
 
                 let _ = afc.remove(remote_ipa).await;
+                install_call?;
                 Ok(())
             }
             .await;
@@ -1090,13 +1119,13 @@ pub extern "C" fn iloader_install_ipa(
             let _ = fs::remove_file(&staged_ipa);
             transfer_and_install?;
             emit_progress(progress_cb, ctx, 1.0, "Instalación completada");
-            Ok::<_, String>(dev)
+            Ok::<_, String>((dev, expires_at))
         });
 
         if let Ok(mut guard) = state().lock() {
             guard.sideloader = Some(sl);
         }
-        let dev = install_res?;
+        let (dev, expires_at) = install_res?;
 
         Ok(InstallResult {
             installed: true,
@@ -1104,6 +1133,7 @@ pub extern "C" fn iloader_install_ipa(
             bundle_id: meta.bundle_id,
             device_name: dev.name,
             device_udid: dev.udid,
+            expires_at,
         })
     })();
     into_c_json(res)
@@ -1169,5 +1199,27 @@ mod tests {
         assert_eq!(json["data"]["bundleId"], "dev.isyco.demo");
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parse_mobileprovision_extracts_real_expiration() {
+        let mut fake_cms = vec![0x30, 0x82, 0x05, 0x00, 0x06, 0x09];
+        fake_cms.extend_from_slice(
+            br#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>AppIDName</key>
+    <string>Demo</string>
+    <key>ExpirationDate</key>
+    <date>2026-12-08T21:15:00Z</date>
+</dict>
+</plist>"#,
+        );
+        fake_cms.extend_from_slice(&[0xA0, 0x82, 0x01, 0xFF]);
+
+        let exp = parse_mobileprovision_expiration(&fake_cms).unwrap();
+        assert_eq!(exp, "2026-12-08T21:15:00Z");
+        assert!(parse_mobileprovision_expiration(b"not a profile").is_none());
     }
 }

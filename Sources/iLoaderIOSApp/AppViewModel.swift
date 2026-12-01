@@ -821,18 +821,7 @@ final class AppViewModel: ObservableObject {
         allowInteractive2FA: Bool
     ) async -> OperationOutcome {
         await serializer.runSerialized {
-            // 1. Validar IPA local
-            guard !ipaPath.isEmpty, FileManager.default.fileExists(atPath: ipaPath) else {
-                let reason = isSelfApp
-                    ? "Adjunta primero iLoaderIOS.ipa en la tarjeta de iLoader para permitir su autorrenovación."
-                    : "No se encontró el archivo .ipa local. Reimpórtalo en la pestaña Instalar."
-                await MainActor.run {
-                    self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(reason))
-                }
-                return .failure(reason)
-            }
-
-            // 2. Validar pairing file
+            // 1. Validar pairing file
             let pairPath = await MainActor.run { self.pairingPath }
             guard let pairingPath = pairPath, FileManager.default.fileExists(atPath: pairingPath) else {
                 let reason = "Falta el archivo .mobiledevicepairing en Ajustes."
@@ -842,7 +831,7 @@ final class AppViewModel: ObservableObject {
                 return .failure(reason)
             }
 
-            // 3. Validar IP del túnel
+            // 2. Validar IP del túnel
             let hostIpResult: Result<String, Error> = await MainActor.run {
                 Result { try Validators.validateHostIP(self.settings.hostIp) }
             }
@@ -858,10 +847,10 @@ final class AppViewModel: ObservableObject {
                 return .failure(reason)
             }
 
-            // 4. Verificar sesión Apple ID (o reautenticación silenciosa desde Keychain sin auto-revoke)
+            // 3. Verificar sesión Apple ID (o reautenticación silenciosa desde Keychain sin auto-revoke)
             await MainActor.run {
                 self.isBusy = true
-                self.progressValue = 0.04
+                self.progressValue = 0.08
                 self.progressStage = "Verificando sesión y conectividad…"
             }
 
@@ -875,7 +864,70 @@ final class AppViewModel: ObservableObject {
                 return .failure(reason)
             }
 
-            // 5. Si es autorrenovación de iLoader, guardar checkpoint en disco ANTES de reemplazar el ejecutable
+            // 4. Renovación rápida estilo SideStore (solo perfil .mobileprovision vía misagent, ~2s, sin re-firmar IPA)
+            if isRenewal, let bid = bundleIdHint, !bid.isEmpty {
+                await MainActor.run {
+                    self.progressValue = 0.35
+                    self.progressStage = "\(appNameHint ?? bid): renovando perfil vía misagent…"
+                }
+                let fastRes: Result<FastRefreshResult, Error> = await Task.detached {
+                    Result {
+                        try RustBridge.fastRefreshProfile(
+                            bundleId: bid,
+                            pairingPath: pairingPath,
+                            hostIp: hostIp
+                        )
+                    }
+                }.value
+
+                switch fastRes {
+                case .success(let refreshed):
+                    let realExpiry = ProvisioningParser.parseISO8601(refreshed.expiresAt)
+                    return await MainActor.run {
+                        self.isBusy = false
+                        self.progressValue = 0
+                        self.progressStage = ""
+                        self.recordAttemptOutcome(
+                            bundleId: bid,
+                            outcome: .succeeded,
+                            newExpiresAt: realExpiry,
+                            expiryIsFromProfile: realExpiry != nil
+                        )
+                        return .success("\(appNameHint ?? bid) (renovación rápida)")
+                    }
+                case .failure(let fastErr):
+                    let rawMsg = fastErr.localizedDescription
+                    let hasLocalIpa = !ipaPath.isEmpty && FileManager.default.fileExists(atPath: ipaPath)
+                    // Si no hay IPA local para fallback o no es un error de App ID faltante, reportar honestamente
+                    if !hasLocalIpa || !rawMsg.contains("APP_ID_NOT_FOUND") {
+                        let human = ErrorTranslator.humanize(rawMsg)
+                        return await MainActor.run {
+                            self.isBusy = false
+                            self.progressValue = 0
+                            self.progressStage = ""
+                            self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(human))
+                            return .failure(human)
+                        }
+                    }
+                    // Si no existía App ID previo pero sí hay IPA local, continuar al flujo completo
+                }
+            }
+
+            // 5. Validar IPA local para instalación completa / fallback
+            guard !ipaPath.isEmpty, FileManager.default.fileExists(atPath: ipaPath) else {
+                let reason = isSelfApp
+                    ? "No se encontró el App ID para renovación rápida y no hay iLoaderIOS.ipa adjunto."
+                    : "No se encontró el archivo .ipa local. Reimpórtalo en la pestaña Instalar."
+                await MainActor.run {
+                    self.isBusy = false
+                    self.progressValue = 0
+                    self.progressStage = ""
+                    self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(reason))
+                }
+                return .failure(reason)
+            }
+
+            // 6. Si es autorrenovación completa de iLoader, guardar checkpoint en disco ANTES de reemplazar el ejecutable
             if isSelfApp, let bId = bundleIdHint {
                 await MainActor.run {
                     let prevExpiry = self.installedApps.first(where: { $0.bundleId == bId })?.expiresAt ?? Date()
@@ -888,7 +940,7 @@ final class AppViewModel: ObservableObject {
                 }
             }
 
-            // 6. Ejecutar firmado + transferencia AFC + installation_proxy
+            // 7. Ejecutar firmado completo + transferencia AFC 64 KB + installation_proxy
             let installRes: Result<InstallResult, Error> = await Task.detached {
                 Result {
                     try RustBridge.installIPA(

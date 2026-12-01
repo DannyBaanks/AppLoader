@@ -183,4 +183,19 @@ enum RustBridge {
         }
         return try ApiEnvelope<InstallResult>.decode(json)
     }
+
+    static func fastRefreshProfile(
+        bundleId: String,
+        pairingPath: String,
+        hostIp: String
+    ) throws -> FastRefreshResult {
+        let json = bundleId.withCString { bidPtr in
+            pairingPath.withCString { pairPtr in
+                hostIp.withCString { ipPtr in
+                    takeString(iloader_fast_refresh_profile(bidPtr, pairPtr, ipPtr))
+                }
+            }
+        }
+        return try ApiEnvelope<FastRefreshResult>.decode(json)
+    }
 }

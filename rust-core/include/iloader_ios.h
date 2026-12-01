@@ -72,6 +72,12 @@ char *iloader_install_ipa(
     void *progress_ctx
 );
 
+char *iloader_fast_refresh_profile(
+    const char *bundle_id,
+    const char *pairing_path,
+    const char *host_ip
+);
+
 #ifdef __cplusplus
 }
 #endif

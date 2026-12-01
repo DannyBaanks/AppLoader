@@ -14,6 +14,7 @@ use idevice::{
     heartbeat::HeartbeatClient,
     installation_proxy::InstallationProxyClient,
     lockdown::LockdownClient,
+    misagent::MisagentClient,
     pairing_file::PairingFile,
     provider::TcpProvider,
 };
@@ -1135,6 +1136,136 @@ pub extern "C" fn iloader_install_ipa(
             device_udid: dev.udid,
             expires_at,
         })
+    })();
+    into_c_json(res)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FastRefreshResult {
+    refreshed: bool,
+    bundle_id: String,
+    matched_app_id: String,
+    device_name: String,
+    device_udid: String,
+    profile_bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<String>,
+}
+
+/// Renovación rápida estilo SideStore: descarga únicamente un nuevo perfil `.mobileprovision`
+/// de Apple para el App ID ya existente y lo instala directamente vía `com.apple.misagent`
+/// (~10 KB, ~2 segundos) sin re-firmar ni re-subir el `.ipa` completo.
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_fast_refresh_profile(
+    bundle_id: *const c_char,
+    pairing_path: *const c_char,
+    host_ip: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<FastRefreshResult, String> {
+        let bid = cstr_to_string(bundle_id, "bundle_id")?.trim().to_string();
+        if bid.is_empty() {
+            return Err("bundle_id vacío".to_string());
+        }
+        let pair_p = cstr_to_string(pairing_path, "pairing_path")?;
+        let ip = if host_ip.is_null() {
+            "10.7.0.1".to_string()
+        } else {
+            cstr_to_string(host_ip, "host_ip")?
+        };
+        let (pairing, _raw) = load_pairing(&pair_p)?;
+        let provider = make_tcp_provider(pairing, &ip)?;
+
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+
+        let rt = runtime()?;
+        let out = rt.block_on(async {
+            let dev = probe_device_async(&pair_p, &ip).await?;
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            let listed = sl
+                .get_dev_session()
+                .list_app_ids(&team, None)
+                .await
+                .map_err(|e| format!("list_app_ids: {e}"))?;
+
+            let suffix_match = format!("{bid}.{}", team.team_id);
+            let xtool_match = format!("XTL-{}.{bid}", team.team_id);
+            let matched = listed
+                .app_ids
+                .iter()
+                .find(|a| a.identifier == bid)
+                .or_else(|| listed.app_ids.iter().find(|a| a.identifier == suffix_match))
+                .or_else(|| listed.app_ids.iter().find(|a| a.identifier == xtool_match))
+                .or_else(|| {
+                    listed
+                        .app_ids
+                        .iter()
+                        .find(|a| a.identifier.ends_with(&format!(".{bid}")) || a.identifier.starts_with(&format!("{bid}.")))
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    format!("APP_ID_NOT_FOUND: No se encontró un App ID registrado para {bid}")
+                })?;
+
+            let profile = sl
+                .get_dev_session()
+                .download_team_provisioning_profile(&team, &matched, None)
+                .await
+                .map_err(|e| format!("No se pudo descargar el nuevo perfil de aprovisionamiento: {e}"))?;
+
+            let profile_bytes: Vec<u8> = profile.encoded_profile.into();
+            let profile_len = profile_bytes.len();
+            let expires_at = parse_mobileprovision_expiration(&profile_bytes);
+
+            let hb_client = HeartbeatClient::connect(&provider)
+                .await
+                .map_err(|e| format!("Error iniciando heartbeat: {e}"))?;
+            let hb_task = tokio::spawn(async move {
+                let mut hb = hb_client;
+                let mut interval = 15u64;
+                while let Ok(next) = hb.get_marco(interval + 10).await {
+                    interval = next.max(5);
+                    if hb.send_polo().await.is_err() {
+                        break;
+                    }
+                }
+            });
+
+            let mis_res: Result<(), String> = async {
+                let mut mis = MisagentClient::connect(&provider)
+                    .await
+                    .map_err(|e| format!("Error conectando misagent: {e}"))?;
+                mis.install(profile_bytes)
+                    .await
+                    .map_err(|e| format!("Error instalando perfil en misagent: {e}"))?;
+                Ok(())
+            }
+            .await;
+
+            hb_task.abort();
+            mis_res?;
+
+            Ok::<_, String>(FastRefreshResult {
+                refreshed: true,
+                bundle_id: bid,
+                matched_app_id: matched.identifier,
+                device_name: dev.name,
+                device_udid: dev.udid,
+                profile_bytes: profile_len,
+                expires_at,
+            })
+        });
+
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        out
     })();
     into_c_json(res)
 }

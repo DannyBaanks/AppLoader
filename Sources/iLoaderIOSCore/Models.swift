@@ -154,6 +154,16 @@ public struct InstallResult: Codable, Equatable, Sendable {
     }
 }
 
+public struct FastRefreshResult: Codable, Equatable, Sendable {
+    public let refreshed: Bool
+    public let bundleId: String
+    public let matchedAppId: String
+    public let deviceName: String
+    public let deviceUdid: String
+    public let profileBytes: Int
+    public let expiresAt: String?
+}
+
 public struct InstalledAppRecord: Codable, Equatable, Identifiable, Sendable {
     public var id: String { bundleId }
     public let bundleId: String

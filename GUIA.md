@@ -1,46 +1,53 @@
-# Guía de uso — iLoaderIOS
+# Guía de uso — AppLoader (iLoaderIOS + LiveContainer)
 
-Esta guía explica cómo instalar y usar **iLoaderIOS** en tu iPhone para firmar e instalar archivos `.ipa` sin depender de una computadora cada 7 días.
+Esta guía explica cómo instalar, operar y validar **AppLoader** en tu iPhone combinando:
+- **Modo Nativo:** firma, instala y renueva apps directamente en iOS sin PC cada 7 días (con Fast Refresh vía `com.apple.misagent`).
+- **Modo Contenedor (LiveContainer JIT-less):** importa y ejecuta apps compatibles dentro del proceso aislado `LiveProcess.appex` sin instalarlas en SpringBoard y sin consumir el límite de 3 apps activas de cuentas gratuitas.
 
 ## 1. Instalación inicial (una sola vez desde PC)
 
-Como cualquier app de sideloading en iOS (igual que SideStore o AltStore), la primera instalación de `iLoaderIOS.ipa` se hace desde tu PC por USB:
-
-1. Compila el `.ipa` en Linux:
+1. Compila en Linux:
    ```bash
+   ./scripts/fetch-livecontainer-upstream.sh
    ./scripts/build-ipa.sh
    ```
-2. Instala `xtool/iLoaderIOS.ipa` en tu iPhone usando `iLoader` desktop, `xtool dev`, o `ideviceinstaller`.
-3. En tu iPhone, ve a **Ajustes → General → VPN y gestión de dispositivos** y confía en tu perfil de desarrollador.
-4. Asegúrate de tener activado el **Modo de desarrollador** en **Ajustes → Privacidad y seguridad → Modo de desarrollador**.
+   - Artefacto unificado: `xtool/AppLoader.ipa`
+   - Variante nativa pura sin LiveContainer (rollback): `APPLOADER_ENABLE_CONTAINER=0 ./scripts/build-ipa.sh` → `xtool/AppLoader-NativeOnly.ipa`
+2. Instala `xtool/AppLoader.ipa` por USB usando `xtool install --usb xtool/AppLoader.ipa` (conservando `PlugIns/LiveProcess.appex` y `Frameworks/`).
+3. En el iPhone, confía en tu perfil de desarrollador en **Ajustes → General → VPN y gestión de dispositivos** y mantén activo el **Modo de desarrollador**.
 
-## 2. Preparar el emparejamiento sin PC (estilo SideStore)
+## 2. Aprovisionamiento local sin PC (StosVPN + Pairing)
 
-Para que el iPhone pueda hablar consigo mismo por red local (`lockdownd` / `installation_proxy`):
+1. Importa tu archivo `.mobiledevicepairing` en **Ajustes → Archivo de emparejamiento**.
+2. Activa **StosVPN** (o WireGuard loopback en `10.7.0.1`) y pulsa **Probar conexión con lockdownd**.
+3. En **Cuenta**, inicia sesión con tu Apple ID (Anisette v3 `https://mac-ani.jkcoxson.com`). Opcionalmente guarda credenciales en el **Keychain de iOS** para renovaciones oportunistas.
 
-1. Genera tu archivo `.mobiledevicepairing` una sola vez en tu PC con tu iPhone conectado por USB (usando `idevice_pair` o `iLoader` desktop) y envíalo a la app **Archivos** del iPhone.
-2. Instala **StosVPN** (o un perfil de **WireGuard** loopback apuntando a `10.7.0.1`) en tu iPhone.
-3. Abre **iLoaderIOS → Ajustes**:
-   - Pulsa **Importar archivo pairing** y selecciona tu `.mobiledevicepairing`.
-   - Verifica que **IP del iPhone** esté en `10.7.0.1` (o la IP de tu túnel local).
-   - Activa StosVPN/WireGuard y pulsa **Probar conexión con lockdownd**. Debe mostrar el nombre, modelo y versión de iOS de tu iPhone.
+## 3. Importar aplicaciones (Nativa vs Contenedor)
 
-## 3. Iniciar sesión con tu Apple ID
+En la pestaña **Instalar**:
+1. Selecciona un archivo `.ipa` desde **Archivos**.
+2. AppLoader inspecciona el paquete (Bundle ID, versión, iOS mínimo, extensiones, cifrado FairPlay) y evalúa la compatibilidad de cada modalidad.
+3. Elige explícitamente una acción (AppLoader nunca cambia de modalidad por su cuenta):
+   - **Firmar e instalar en este iPhone:** instalación nativa en SpringBoard.
+   - **Importar como aplicación contenida:** extrae de forma atómica en `Documents/AppLoaderContainer`, parchea `MH_EXECUTE → MH_DYLIB` (sin tweaks) y firma con tu certificado activo en modo JIT-less.
+   - **Solo firmar y exportar .ipa:** genera un `.ipa` firmado listo para compartir.
 
-1. Ve a la pestaña **Cuenta**.
-2. Selecciona un servidor **Anisette v3** (por defecto `https://mac-ani.jkcoxson.com`, o `https://ani.iloader.app` / `https://new.ani.sidestore.io`).
-3. Introduce tu correo y contraseña de Apple ID y pulsa **Iniciar sesión**.
-4. Si tu cuenta tiene 2FA, aparecerá una hoja nativa para introducir el código de 6 dígitos.
-5. Una vez iniciada la sesión, puedes consultar/revocar tus certificados y revisar tu cupo semanal de App IDs.
+## 4. Biblioteca unificada y gestión de Contenedores
 
-## 4. Firmar, instalar y refrescar IPAs
+En la pestaña **Apps**:
+- Usa los filtros **Todas / Nativas / Contenedores / Renovar / Errores**.
+- **Apps Nativas:** muestran vencimiento real del perfil, botón **Renovar** (Fast Refresh ~2s vía `misagent`) y autorización individual de renovación automática (opt-in).
+- **Apps Contenidas:** muestran estado del runtime, firma JIT-less y tamaño. Pulsa **Abrir** para lanzarlas dentro de `LiveProcess`, o el menú `•••` para **Refirmar**, **Actualizar IPA conservando datos**, **Exportar respaldo de datos (.zip)** o **Eliminar** (con opción de conservar o borrar datos).
 
-- **Instalar en este iPhone:** En la pestaña **Instalar**, elige un `.ipa` desde Archivos, revisa sus metadatos (`Bundle ID`, versión, iOS mínimo) y pulsa **Firmar e instalar en este iPhone**.
-- **Solo firmar y exportar:** Si solo quieres el `.ipa` firmado para compartirlo o guardarlo, pulsa **Solo firmar y exportar .ipa** y luego **Compartir / Guardar IPA firmado**.
-- **Refrescar cada 7 días:** En la pestaña **Apps**, verás los días restantes de cada app instalada. Con StosVPN activo, pulsa **Refrescar** para volver a firmarla e instalarla en 1 toque.
+## 5. Diagnósticos de verificación (LC-04 y LC-12)
 
-## Solución de problemas frecuentes
+En **Ajustes → Runtime Contenedor (LiveContainer)**:
+- **Probar modo JIT-less (LC-04):** firma `TestJITLess.dylib` con el motor Rust y valida que `dlopen` ejecuta su constructor sin JIT.
+- **Auditar aislamiento de credenciales (LC-12):** lanza `LiveProcess.appex` en modo sonda para comprobar empíricamente en tu iPhone que el proceso invitado tiene otro PID y queda bloqueado al intentar leer `Documents/iLoaderIOS` y el Keychain de Apple ID.
 
-- **Error al conectar con `10.7.0.1`:** Verifica que StosVPN o WireGuard esté activo en la barra de estado y que tu `.mobiledevicepairing` corresponda a ese mismo iPhone.
-- **Límite máximo de certificados:** Activa **Revocar certificado viejo automáticamente** en Cuenta, o revoca uno manualmente en la sección **Certificados**.
-- **Error de Anisette:** Cambia a otro preset de servidor Anisette en Cuenta y pulsa **Reiniciar datos de Anisette**.
+## 6. Limitaciones conocidas
+
+- Las apps contenidas comparten separación lógica de datos (`Data/Application/<UUID>` + slot Keychain), no son máquinas virtuales ni sandboxes independientes entre sí.
+- No soportan notificaciones push remotas, widgets de SpringBoard ni binarios cifrados con FairPlay DRM.
+- Renovar el perfil de AppLoader no refirma automáticamente los invitados si revocaste/cambiaste el certificado; en ese caso AppLoader marcará cuáles contenedores necesitan **Refirmar**.
+- `BGTaskScheduler` es oportunista bajo control de iOS y no garantiza ejecución periódica fija.

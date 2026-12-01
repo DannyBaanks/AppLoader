@@ -1,39 +1,41 @@
-# iLoaderIOS
+# AppLoader (`iLoaderIOS`)
 
-Aplicación nativa de iOS estilo SideStore para firmar, instalar y refrescar archivos `.ipa` directamente desde el iPhone sin PC, compilada 100% en Linux con Rust (`aarch64-apple-ios`) + SwiftUI + `xtool`.
+Plataforma unificada nativa para iOS que combina **instalación/firma/renovación nativa (Rust + SwiftUI)** y **ejecución contenida (LiveContainer JIT-less vía `LiveProcess.appex`)** en una sola aplicación compilable 100% desde Linux.
 
-## Arquitectura
+## Modalidades
 
-- **`rust-core/` (`libiloader_ios_core.a`)**: Motor nativo en Rust compilado a `aarch64-apple-ios` que integra `isideload` (autenticación Apple ID / GSA, Anisette v3 remoto, certificados, App IDs, firmado Mach-O / `apple-codesign-quick`) e `idevice` (lectura de `.mobiledevicepairing`, `lockdownd`, `afc` e `installation_proxy` sobre TCP hacia `10.7.0.1` vía StosVPN/WireGuard). Expone una ABI C en `rust-core/include/iloader_ios.h` con respuestas JSON UTF-8.
-- **`Sources/iLoaderIOSCore/`**: Lógica pura en Swift (modelos Codable del contrato JSON, validadores de correo/IP/2FA/URL Anisette, seguimiento de expiración de 7 días y persistencia atómica `AppLibraryStore`). Testeable en Linux con `swift test`.
-- **`Sources/CiLoaderCore/`**: Module map de Clang para enlazar `iloader_ios.h` desde Swift.
-- **`Sources/iLoaderIOSApp/`**: Interfaz nativa SwiftUI (iOS 16+) con 4 pestañas:
-  - **Apps**: Lista de apps firmadas con contador de 7 días y botón de refresco en 1 toque.
-  - **Instalar**: Selector de `.ipa`, inspección real de `Info.plist`, opción `increased-memory-limit`, instalación directa en el iPhone o firmado + exportación (`ShareLink`).
-  - **Cuenta**: Inicio de sesión Apple ID + modal 2FA nativo, presets de servidores Anisette v3, gestión de certificados (listar/revocar) y App IDs (cupo semanal/eliminar).
-  - **Ajustes**: Importación de `.mobiledevicepairing`, configuración de IP local (`10.7.0.1`) y prueba real de conexión `lockdownd`.
+- **Nativa (`isideload` + `idevice`):** firma Mach-O local, transferencia AFC en chunks de 64 KB con `HeartbeatClient`, `installation_proxy`, Fast Refresh estilo SideStore vía `com.apple.misagent` (app principal + extensiones `.appex`), renovación automática opt-in (`BGTaskScheduler` + Keychain + `OperationSerializer` + verificación post-relanzamiento).
+- **Contenedor (`LiveContainer` commit `f7965ef8`, AGPL-3.0):** extracción atómica validada contra ZIP traversal y FairPlay, parcheo `MH_EXECUTE → MH_DYLIB` sin inyección de tweaks por defecto, firma JIT-less con el mismo motor Rust y autoridad de certificados, y ejecución aislada en `PlugIns/LiveProcess.appex` con Security-Scoped Bookmarks estrictamente limitados al bundle y datos del invitado (sin acceso a `Documents/iLoaderIOS` ni al Keychain de Apple ID).
 
-## Requisitos de compilación en Linux
+## Arquitectura del repositorio
 
-- Rust + `rustup target add aarch64-apple-ios`
-- `clang` y `llvm-ar` (incluidos en `swiftly`)
-- Swift 6+ y `xtool` con el SDK `darwin.artifactbundle` (`iPhoneOS.sdk`)
+- `rust-core/` (`libiloader_ios_core.a`): motor Rust `aarch64-apple-ios` (ABI C en `rust-core/include/iloader_ios.h`).
+- `Sources/ContainerHost/` + `Sources/CContainerHost/`: adaptador Objective-C/C sobre `LiveContainerShared.framework` y `PlugIns/LiveProcess.appex` (incluye sondas LC-04 y LC-12).
+- `Sources/iLoaderIOSCore/`: modelos puros, `RenewalPlanner`, `ContainerModels`, `IpaCompatibilityReport`, `AppLibraryStore` y `ProvisioningParser` (testeable en Linux con `swift test`).
+- `Sources/iLoaderIOSApp/`: interfaz unificada SwiftUI (**Apps**, **Importar IPA**, **Cuenta**, **Ajustes**) con soporte condicional `APPLOADER_LIVECONTAINER`.
+- `samples/GuestProbe/`: app SwiftUI propia sin DRM con contador persistente para validación física (LC-05, LC-08, LC-09).
+- `docs/APPLOADER_GATES.md`: matriz de aceptación LC-01..LC-14 y evidencia verificada.
+- `THIRD_PARTY_NOTICES.md`: auditoría de licencias (incluyendo obligaciones AGPL-3.0 de LiveContainer).
 
-## Compilación y pruebas
+## Compilación y pruebas en Linux
 
 ```bash
-# 1. Tests del motor Rust (host Linux)
-cd rust-core && cargo test
+# 1. Tests unitarios en Linux (Rust + Swift)
+cargo test --manifest-path rust-core/Cargo.toml
+HOME=/home/danny env -u XDG_CONFIG_HOME swift test
 
-# 2. Tests de lógica pura Swift (host Linux)
-swift test
+# 2. Descargar LiveContainer en el commit fijado (f7965ef8)
+./scripts/fetch-livecontainer-upstream.sh
 
-# 3. Cross-compilar Rust a aarch64-apple-ios y generar el .ipa con xtool
+# 3. Compilar variante unificada (Native + LiveContainer) -> xtool/AppLoader.ipa
 ./scripts/build-ipa.sh
+
+# 4. Compilar variante nativa pura sin LiveContainer (rollback) -> xtool/AppLoader-NativeOnly.ipa
+APPLOADER_ENABLE_CONTAINER=0 ./scripts/build-ipa.sh
 ```
 
-El `.ipa` generado queda en `xtool/iLoaderIOS.ipa`.
+## Guía de uso y licencias
 
-## Guía de uso humano
-
-Consulta [GUIA.md](GUIA.md) para el paso a paso completo en el iPhone (emparejamiento inicial, StosVPN/WireGuard, Apple ID y renovación cada 7 días).
+- Uso paso a paso en iPhone: [GUIA.md](GUIA.md)
+- Matriz de gates y rollback: [docs/APPLOADER_GATES.md](docs/APPLOADER_GATES.md)
+- Licencias y atribución (AGPL-3.0): [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)

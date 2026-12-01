@@ -1,0 +1,68 @@
+# AppLoader — Matriz de Gates y Evidencia (LC-01 .. LC-14)
+
+- **Repositorio:** `/home/danny/Development/ISyCo Git/iLoaderIOS`
+- **Rama activa:** `feat/apploader-livecontainer`
+- **Punto de rollback nativo (Fase A):** tag `baseline-native-v0` (commit `45f6370`)
+- **Commit AppLoader integrado:** ver `git rev-parse HEAD`
+- **Commit upstream LiveContainer fijado:** `f7965ef83fe281f008de180c2ac4a90f093451f9` (AGPL-3.0)
+- **Toolchain Linux:** Rust `aarch64-apple-ios` (release), Swift `6.4.2`, `xtool` + `darwin.artifactbundle` (`iPhoneOS27.3.sdk`), Clang + `ld64.lld`
+- **Dispositivo físico conectado:** `iPhone danny` (UDID `00008101-0006515C0139003A`, USB)
+
+## Artefactos y hashes verificados
+
+| Artefacto | Variante | Tamaño | SHA-256 |
+|---|---|---:|---|
+| `xtool/AppLoader-NativeOnly.ipa` | Nativa pura (`APPLOADER_ENABLE_CONTAINER=0`) | 15 MB | `56fa11dae6828c89adbcddc8e3f4114310087315f814d225cd0de12090ffa206` |
+| `xtool/AppLoader.ipa` | Unificada Native + LiveContainer (`APPLOADER_ENABLE_CONTAINER=1`) | 5.3 MB | `299bc944520b485a1f2f9cd0aa9d9bff2b58f474d9d66f4d1dd69a11541c7a20` |
+| `samples/GuestProbe/xtool/GuestProbe.ipa` | App invitada propia de prueba (sin DRM, contador persistente) | 139 KB | `ae1871555a15516ee2dd031c9e2fc5688ef361ea01e4c0aa76b23abbc652a528` |
+
+## Pruebas automatizadas en host Linux
+
+- `cargo test --manifest-path rust-core/Cargo.toml`: **5/5 PASS** (incluye `zip_traversal_and_fairplay_detection_guards`, `extract_guest_ipa_safe`, `parse_mobileprovision_extracts_real_expiration`, `fast_refresh_selects_main_and_extension_app_ids`).
+- `HOME=/home/danny env -u XDG_CONFIG_HOME swift test`: **11/11 PASS** (incluye `testContainerCompatibilityReconciliationAndSlotAllocation` y `testContainerStorePersistenceAndJournalRoundTrip`).
+
+## Estado estricto de los Gates
+
+| Gate | Criterio | Estado | Evidencia / Próxima acción |
+|---|---|---|---|
+| **LC-01** | Baseline nativa preservada | **DEMONSTRATED** | Tag `baseline-native-v0` (`45f6370`) intacto; variante `APPLOADER_ENABLE_CONTAINER=0` compilada (`AppLoader-NativeOnly.ipa`); 5/5 Rust + 11/11 Swift tests PASS. |
+| **LC-02** | Compilación reproducible del runtime integrado | **DEMONSTRATED** | `fetch-livecontainer-upstream.sh` (`f7965ef8`), `build-livecontainer-runtime.sh` y `build-ipa.sh` compilan desde Linux `LiveContainerShared.framework`, `TestJITLess.dylib`, `LiveProcess.appex` y `AppLoader.ipa`; `llvm-objdump` y `llvm-nm` confirman RPATH `@executable_path/Frameworks` y weak-link `_UIFluidSliderInteraction`. |
+| **LC-03** | IPA integrada instalada en iPhone físico | **DEMONSTRATED** | `xtool install --usb --udid 00008101-0006515C0139003A xtool/AppLoader.ipa` finalizó `[Provisioning] 100%`, `[Signing] 100%`, `[Installing] 100%`, `[Verifying] 100% — Successfully installed!`. |
+| **LC-04** | Diagnóstico JIT-less satisfactorio | **NOT_DEMONSTRATED** | Implementado en **Ajustes → Probar modo JIT-less (LC-04)** (firma `TestJITLess.dylib` con Rust y valida `dlopen` + `LC_JITLESS_TEST_LOADED=1`). Pendiente ejecutar en pantalla del iPhone. |
+| **LC-05** | Aplicación invitada ejecutada correctamente | **NOT_DEMONSTRATED** | `GuestProbe.ipa` compilado y sin DRM. Pendiente importarlo en modo Contenedor y pulsar **Abrir** en el iPhone físico. |
+| **LC-06** | Biblioteca unificada funcional | **INFERRED** | Implementada en `AppsTabView` con filtros (`Todas`, `Nativas`, `Contenedores`, `Renovar`, `Errores`) y separación explícita de estados; desplegada en dispositivo, pendiente verificación visual. |
+| **LC-07** | Ambas modalidades disponibles desde una misma interfaz | **INFERRED** | Implementada en `InstallTabView` con evaluación `IpaCompatibilityReport` y 3 acciones explícitas sin cambio automático de modalidad; pendiente prueba interactiva en dispositivo. |
+| **LC-08** | Datos invitados preservados tras reinicio | **NOT_DEMONSTRATED** | Pendiente incrementar contador en `GuestProbe`, cerrar completamente AppLoader, reabrir y verificar contador en `Documents/guest_probe_counter.txt` y `UserDefaults`. |
+| **LC-09** | Datos invitados preservados tras actualizar AppLoader | **NOT_DEMONSTRATED** | Pendiente reinstalar `AppLoader.ipa` por encima y verificar que `GuestProbe` y sus datos sobreviven intactos junto con `Documents/iLoaderIOS`. |
+| **LC-10** | Renovación del host verificada después del relanzamiento | **NOT_DEMONSTRATED** | Baseline Fast Refresh (`45f6370`) ya validado en dispositivo; pendiente re-validar Fast Refresh de AppLoader `v0.2.0` (incluyendo perfil de `LiveProcess.appex`) y verificar fecha real tras relanzamiento. |
+| **LC-11** | Invitados funcionales tras renovación y reconciliación | **NOT_DEMONSTRATED** | Reconciliación por `certSerial` cubierta en tests unitarios (`RenewalPlanner.reconcileContainerSignatures`); pendiente prueba física tras renovación del host. |
+| **LC-12** | Auditoría de exposición de credenciales | **NOT_DEMONSTRATED** | Sonda `auditProbe` en `LiveProcess.appex` comprueba empíricamente `open(Documents/iLoaderIOS)` + `SecItemCopyMatching("dev.isyco.iloaderios.appleid")` + `dlopen(TestJITLess.dylib)`. Pendiente ejecutar en **Ajustes → Auditar aislamiento de credenciales (LC-12)** y registrar el JSON real. |
+| **LC-13** | Instalación inicial documentada y operaciones posteriores sin computadora | **INFERRED** | Documentado en `GUIA.md`; operaciones sin PC demostradas en `baseline-native-v0`. Pendiente ciclo completo con modo Contenedor. |
+| **LC-14** | IPA final y cumplimiento de licencias | **INFERRED** | `THIRD_PARTY_NOTICES.md` y auditoría AGPL-3.0 documentados; pendiente cerrar LC-04..LC-12 para emitir la IPA final verificada. |
+
+## Frontera de seguridad y limitaciones documentadas
+
+1. **Aislamiento Host ↔ Invitado:**
+   - Las aplicaciones contenidas se lanzan **exclusivamente** en el proceso separado `PlugIns/LiveProcess.appex`.
+   - Los Security-Scoped Bookmarks se restringen únicamente a `AppLoaderContainer/Documents/Applications/<guest>.app` y `AppLoaderContainer/Documents/Data/Application/<UUID>`.
+   - `Documents/iLoaderIOS` (pairing, rust-storage, llaves, estado) y el Keychain de Apple ID (`dev.isyco.iloaderios.appleid`) **nunca** se comparten ni pasan a `LiveProcess`.
+2. **Limitaciones reales de aplicaciones contenidas (no presentar como VM ni sandbox independiente por app):**
+   - Entre distintas aplicaciones invitadas existe **separación lógica** de carpetas (`Data/Application/<UUID>`) y slots de Keychain (`keychainGroupId`), no un sandbox de kernel distinto por cada invitado.
+   - Sin notificaciones push remotas nativas (APNs) ni registro de widgets/extensiones del sistema en SpringBoard.
+   - Sin soporte para apps cifradas con FairPlay DRM.
+   - Sin inyección de tweaks externos por defecto (`dontInjectTweakLoader=true`, `dontLoadTweakLoader=true`).
+   - Aplicaciones que exijan JIT (p. ej. emuladores 32-bit o motores con páginas RWX) no funcionarán en modo JIT-less sin depurador externo.
+
+## Condiciones de rollback
+
+Si cualquiera de las pruebas físicas (LC-04..LC-12) falla de forma bloqueante o compromete el modo nativo:
+
+```bash
+# Opción 1: Recompilar e instalar la variante nativa pura desde esta rama
+APPLOADER_ENABLE_CONTAINER=0 ./scripts/build-ipa.sh
+xtool install --usb xtool/AppLoader-NativeOnly.ipa
+
+# Opción 2: Volver al baseline nativo etiquetado
+git checkout baseline-native-v0
+./scripts/build-ipa.sh
+```

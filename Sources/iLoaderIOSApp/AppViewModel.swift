@@ -15,6 +15,9 @@ final class AppViewModel: ObservableObject {
     @Published var settings: SideloadSettings = SideloadSettings()
     @Published var renewalSettings: RenewalSettings = RenewalSettings()
     @Published var installedApps: [InstalledAppRecord] = []
+    @Published var containerApps: [ContainerAppRecord] = []
+    @Published var pendingJournal: OperationJournalEntry?
+    @Published var lastKnownCertSerial: String?
     @Published var hasKeychainCredentials: Bool = false
 
     @Published var loginInfo: LoginInfo?
@@ -29,6 +32,12 @@ final class AppViewModel: ObservableObject {
     @Published var selectedIpaMeta: IpaMetadata?
     @Published var lastSignedIpaURL: URL?
 
+    @Published var activeGuestSession: ActiveGuestLaunchSession?
+    @Published var lastExportedContainerBackupURL: URL?
+    @Published var jitlessDiagnostic: JITLessDiagnosticResult?
+    @Published var securityAuditResult: LiveProcessSecurityAuditResult?
+    @Published var liveProcessBundleId: String?
+
     @Published var isBusy: Bool = false {
         didSet {
             UIApplication.shared.isIdleTimerDisabled = isBusy
@@ -41,35 +50,59 @@ final class AppViewModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var twoFactorPrompt: PendingTwoFactorPrompt?
 
-    private let store: AppLibraryStore
-    private let serializer = OperationSerializer()
-    private let baseDir: URL
-    private let ipasDir: URL
+    let store: AppLibraryStore
+    let serializer = OperationSerializer()
+    let baseDir: URL
+    let ipasDir: URL
     private let signedDir: URL
     private let pairingDir: URL
+    let lcHomeDir: URL
+    let lcDocsDir: URL
+    let lcAppsDir: URL
+    let lcDataDir: URL
+    let lcDiagnosticsDir: URL
+    let lcBackupsDir: URL
     private var pendingSelfRenewal: SelfRenewalCheckpoint?
     private var hasCheckedForegroundOnThisActivation = false
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
+        // Private admin directory: NEVER bookmarked or exposed to LiveProcess guest extensions.
         self.baseDir = docs.appendingPathComponent("iLoaderIOS", isDirectory: true)
         self.ipasDir = baseDir.appendingPathComponent("IPAs", isDirectory: true)
         self.signedDir = baseDir.appendingPathComponent("Signed", isDirectory: true)
         self.pairingDir = baseDir.appendingPathComponent("Pairing", isDirectory: true)
+        self.lcBackupsDir = baseDir.appendingPathComponent("ContainerBackups", isDirectory: true)
         self.store = AppLibraryStore(directory: baseDir)
+
+        // Dedicated LiveContainer home directory (separate from Documents/iLoaderIOS admin data).
+        // LCBootstrap resolves $LC_HOME_PATH/Documents/{Applications,Data/Application}.
+        self.lcHomeDir = docs.appendingPathComponent("AppLoaderContainer", isDirectory: true)
+        self.lcDocsDir = lcHomeDir.appendingPathComponent("Documents", isDirectory: true)
+        self.lcAppsDir = lcDocsDir.appendingPathComponent("Applications", isDirectory: true)
+        self.lcDataDir = lcDocsDir.appendingPathComponent("Data/Application", isDirectory: true)
+        self.lcDiagnosticsDir = lcDocsDir.appendingPathComponent("Diagnostics", isDirectory: true)
 
         try? FileManager.default.createDirectory(at: ipasDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: signedDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: pairingDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: lcBackupsDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: lcAppsDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: lcDataDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: lcDiagnosticsDir, withIntermediateDirectories: true)
 
         let loaded = store.load()
         self.settings = loaded.settings
         self.renewalSettings = loaded.renewalSettings
         self.installedApps = loaded.installedApps
+        self.containerApps = loaded.containerApps
         self.pairingPath = loaded.pairingFilePath
         self.pendingSelfRenewal = loaded.pendingSelfRenewal
+        self.pendingJournal = loaded.pendingJournal
+        self.lastKnownCertSerial = loaded.lastKnownCertSerial
         self.hasKeychainCredentials = KeychainStore.hasCredentials()
+        self.liveProcessBundleId = ContainerHostBridge.liveProcessBundleId()
 
         let rustStorage = baseDir.appendingPathComponent("rust-storage", isDirectory: true)
         try? FileManager.default.createDirectory(at: rustStorage, withIntermediateDirectories: true)
@@ -86,6 +119,7 @@ final class AppViewModel: ObservableObject {
         }
 
         syncSelfAppRecordAndVerifyCheckpoint()
+        reconcilePendingJournalOnLaunch()
         rescheduleAlertsAndBackground()
     }
 
@@ -94,8 +128,11 @@ final class AppViewModel: ObservableObject {
             settings: settings,
             renewalSettings: renewalSettings,
             installedApps: installedApps,
+            containerApps: containerApps,
             pairingFilePath: pairingPath,
-            pendingSelfRenewal: pendingSelfRenewal
+            pendingSelfRenewal: pendingSelfRenewal,
+            pendingJournal: pendingJournal,
+            lastKnownCertSerial: lastKnownCertSerial
         )
         try? store.save(state)
     }
@@ -514,6 +551,7 @@ final class AppViewModel: ObservableObject {
                 } else if case .failure(let err) = appIdsRes {
                     self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 }
+                self.reconcileContainerCertificatesAsync()
             }
         }
     }
@@ -532,6 +570,7 @@ final class AppViewModel: ObservableObject {
                 case .success:
                     self.certificates.removeAll { $0.serialNumber == serial }
                     self.statusMessage = "Certificado revocado."
+                    self.reconcileContainerCertificatesAsync()
                 case .failure(let err):
                     self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 }
@@ -743,7 +782,7 @@ final class AppViewModel: ObservableObject {
     }
 
     /// Devuelve `nil` si la sesión está lista, o el mensaje de error humano si falló.
-    private func ensureAuthenticatedForRenewal(allowInteractive2FA: Bool) async -> String? {
+    func ensureAuthenticatedForRenewal(allowInteractive2FA: Bool) async -> String? {
         if loginInfo != nil {
             return nil
         }

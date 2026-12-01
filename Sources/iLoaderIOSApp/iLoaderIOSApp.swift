@@ -98,6 +98,20 @@ struct RootTabView: View {
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             }
         }
+        .fullScreenCover(item: $vm.activeGuestSession) { session in
+            ContainerGuestRunnerView(
+                session: session,
+                onClose: {
+                    vm.activeGuestSession = nil
+                },
+                onErrorRecorded: { msg in
+                    vm.recordContainerRuntimeError(
+                        bundleFolderName: session.record.bundleFolderName,
+                        message: msg
+                    )
+                }
+            )
+        }
         .sheet(item: $vm.twoFactorPrompt) { prompt in
             TwoFactorSheetView(prompt: prompt) {
                 vm.twoFactorPrompt = nil

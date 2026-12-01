@@ -78,6 +78,23 @@ char *iloader_fast_refresh_profile(
     const char *host_ip
 );
 
+char *iloader_extract_guest_ipa(
+    const char *ipa_path,
+    const char *dest_app_dir
+);
+
+char *iloader_sign_guest_bundle(
+    const char *guest_app_dir,
+    const char *host_bundle_id
+);
+
+char *iloader_sign_macho_jitless(
+    const char *macho_path,
+    const char *identifier
+);
+
+char *iloader_active_certificate_status(void);
+
 #ifdef __cplusplus
 }
 #endif

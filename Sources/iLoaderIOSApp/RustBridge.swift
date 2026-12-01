@@ -198,4 +198,44 @@ enum RustBridge {
         }
         return try ApiEnvelope<FastRefreshResult>.decode(json)
     }
+
+    static func extractGuestIPA(
+        ipaPath: String,
+        destAppDir: String
+    ) throws -> ExtractedGuestInfo {
+        let json = ipaPath.withCString { ipaPtr in
+            destAppDir.withCString { destPtr in
+                takeString(iloader_extract_guest_ipa(ipaPtr, destPtr))
+            }
+        }
+        return try ApiEnvelope<ExtractedGuestInfo>.decode(json)
+    }
+
+    static func signGuestBundle(
+        guestAppDir: String,
+        hostBundleId: String
+    ) throws -> GuestSignResult {
+        let json = guestAppDir.withCString { dirPtr in
+            hostBundleId.withCString { bidPtr in
+                takeString(iloader_sign_guest_bundle(dirPtr, bidPtr))
+            }
+        }
+        return try ApiEnvelope<GuestSignResult>.decode(json)
+    }
+
+    static func signMachoJITLess(
+        machoPath: String,
+        identifier: String
+    ) throws -> GuestSignResult {
+        let json = machoPath.withCString { pathPtr in
+            identifier.withCString { idPtr in
+                takeString(iloader_sign_macho_jitless(pathPtr, idPtr))
+            }
+        }
+        return try ApiEnvelope<GuestSignResult>.decode(json)
+    }
+
+    static func activeCertificateStatus() throws -> ActiveCertificateStatus {
+        try ApiEnvelope<ActiveCertificateStatus>.decode(takeString(iloader_active_certificate_status()))
+    }
 }

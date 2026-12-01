@@ -7,6 +7,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+use apple_codesign_quick::{MachOSigningConfig, RustCryptoCmsSigner, sign_macho_file};
 use futures::FutureExt;
 use idevice::{
     IdeviceService,
@@ -29,6 +30,7 @@ use isideload::{
     sideload::{
         SideloaderBuilder,
         builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior},
+        cert_identity::{APPLE_ROOT, APPLE_WWDR_G3_CERTIFICATE_DER, CertificateIdentity},
         sideloader::Sideloader,
     },
     util::{
@@ -39,6 +41,7 @@ use isideload::{
 };
 use serde::Serialize;
 use tokio::runtime::Runtime;
+use x509_cert::{Certificate as X509Certificate, der::Decode};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 pub type TfaCallback = extern "C" fn(
@@ -157,7 +160,135 @@ fn emit_progress(cb: Option<ProgressCallback>, ctx: SendPtr, progress: f32, stag
     }
 }
 
-// ---------------- IPA inspection & packaging ----------------
+// ---------------- IPA inspection, FairPlay detection & safe extraction ----------------
+
+const MAX_IPA_ENTRIES: usize = 50_000;
+const MAX_IPA_UNPACKED_BYTES: u64 = 3 * 1024 * 1024 * 1024; // 3 GiB decompression guard
+
+/// Validates a relative ZIP entry path against traversal, absolute paths, and null bytes.
+pub fn is_safe_zip_rel_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.starts_with('/') || rel.starts_with('\\') || rel.contains('\0') {
+        return false;
+    }
+    for comp in Path::new(rel).components() {
+        match comp {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return false,
+            std::path::Component::Normal(_) | std::path::Component::CurDir => {}
+        }
+    }
+    true
+}
+
+/// Inspects a Mach-O header (thin 64-bit, thin 32-bit, or FAT) for `LC_ENCRYPTION_INFO` (0x21)
+/// or `LC_ENCRYPTION_INFO_64` (0x2C) with `cryptid != 0` (FairPlay DRM). Read-only check.
+pub fn is_macho_fairplay_encrypted(bytes: &[u8]) -> bool {
+    fn check_slice(slice: &[u8]) -> bool {
+        if slice.len() < 32 {
+            return false;
+        }
+        let magic = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
+        let (ncmds, header_size) = match magic {
+            0xfeed_facf => (
+                u32::from_le_bytes([slice[16], slice[17], slice[18], slice[19]]) as usize,
+                32usize,
+            ),
+            0xfeed_face => (
+                u32::from_le_bytes([slice[16], slice[17], slice[18], slice[19]]) as usize,
+                28usize,
+            ),
+            _ => return false,
+        };
+        let mut offset = header_size;
+        for _ in 0..ncmds.min(4096) {
+            if offset + 8 > slice.len() {
+                break;
+            }
+            let cmd = u32::from_le_bytes([
+                slice[offset],
+                slice[offset + 1],
+                slice[offset + 2],
+                slice[offset + 3],
+            ]);
+            let cmdsize = u32::from_le_bytes([
+                slice[offset + 4],
+                slice[offset + 5],
+                slice[offset + 6],
+                slice[offset + 7],
+            ]) as usize;
+            if cmdsize < 8 || offset + cmdsize > slice.len() {
+                break;
+            }
+            // LC_ENCRYPTION_INFO (0x21) or LC_ENCRYPTION_INFO_64 (0x2C): cryptid at offset+16
+            if (cmd == 0x21 || cmd == 0x2c) && cmdsize >= 20 {
+                let cryptid = u32::from_le_bytes([
+                    slice[offset + 16],
+                    slice[offset + 17],
+                    slice[offset + 18],
+                    slice[offset + 19],
+                ]);
+                if cryptid != 0 {
+                    return true;
+                }
+            }
+            offset += cmdsize;
+        }
+        false
+    }
+
+    if bytes.len() < 8 {
+        return false;
+    }
+    let be_magic = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if be_magic == 0xcafe_babe {
+        let nfat = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        for i in 0..nfat.min(16) {
+            let entry_off = 8 + i * 20;
+            if entry_off + 20 > bytes.len() {
+                break;
+            }
+            let slice_off = u32::from_be_bytes([
+                bytes[entry_off + 8],
+                bytes[entry_off + 9],
+                bytes[entry_off + 10],
+                bytes[entry_off + 11],
+            ]) as usize;
+            let slice_size = u32::from_be_bytes([
+                bytes[entry_off + 12],
+                bytes[entry_off + 13],
+                bytes[entry_off + 14],
+                bytes[entry_off + 15],
+            ]) as usize;
+            if slice_off < bytes.len() {
+                let end = slice_off.saturating_add(slice_size).min(bytes.len());
+                if check_slice(&bytes[slice_off..end]) {
+                    return true;
+                }
+            }
+        }
+        false
+    } else {
+        check_slice(bytes)
+    }
+}
+
+fn is_macho_magic_file(path: &Path) -> bool {
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    if f.read_exact(&mut magic).is_err() {
+        return false;
+    }
+    matches!(
+        magic,
+        [0xcf, 0xfa, 0xed, 0xfe]
+            | [0xce, 0xfa, 0xed, 0xfe]
+            | [0xca, 0xfe, 0xba, 0xbe]
+            | [0xca, 0xfe, 0xba, 0xbf]
+    )
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,6 +300,10 @@ pub struct IpaMetadata {
     pub min_os: String,
     pub executable: String,
     pub size_bytes: u64,
+    pub estimated_unpacked_bytes: u64,
+    pub has_extensions: bool,
+    pub extension_names: Vec<String>,
+    pub is_encrypted_fairplay: bool,
 }
 
 pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
@@ -178,21 +313,47 @@ pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
     }
     let file = fs::File::open(path).map_err(|e| format!("Cannot open IPA: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid IPA archive: {e}"))?;
+    if archive.len() > MAX_IPA_ENTRIES {
+        return Err(format!("IPA excede el límite seguro de entradas ({MAX_IPA_ENTRIES})"));
+    }
 
     let mut info_plist_name: Option<String> = None;
+    let mut app_prefix: Option<String> = None;
+    let mut extension_names: Vec<String> = Vec::new();
+    let mut total_unpacked: u64 = 0;
+
     for i in 0..archive.len() {
         let entry = archive
             .by_index(i)
             .map_err(|e| format!("ZIP entry error: {e}"))?;
-        let name = entry.name();
+        let name = entry.name().to_string();
+        if !is_safe_zip_rel_path(&name) {
+            return Err(format!("Ruta ZIP insegura rechazada: {name}"));
+        }
+        total_unpacked = total_unpacked.saturating_add(entry.size());
+        if total_unpacked > MAX_IPA_UNPACKED_BYTES {
+            return Err("El IPA descomprimido excede el límite seguro (3 GB)".to_string());
+        }
         let parts: Vec<&str> = name.split('/').collect();
         if parts.len() == 3
             && parts[0] == "Payload"
             && parts[1].ends_with(".app")
             && parts[2] == "Info.plist"
+            && info_plist_name.is_none()
         {
-            info_plist_name = Some(name.to_string());
-            break;
+            info_plist_name = Some(name.clone());
+            app_prefix = Some(format!("Payload/{}/", parts[1]));
+        }
+        if parts.len() >= 4
+            && parts[0] == "Payload"
+            && parts[1].ends_with(".app")
+            && parts[2] == "PlugIns"
+            && parts[3].ends_with(".appex")
+        {
+            let ext = parts[3].to_string();
+            if !extension_names.contains(&ext) {
+                extension_names.push(ext);
+            }
         }
     }
 
@@ -208,6 +369,7 @@ pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
     plist_entry
         .read_to_end(&mut buf)
         .map_err(|e| format!("Cannot read Info.plist: {e}"))?;
+    drop(plist_entry);
 
     let val: plist::Value =
         plist::from_bytes(&buf).map_err(|e| format!("Invalid Info.plist: {e}"))?;
@@ -239,6 +401,21 @@ pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
             }
         }
     };
+    let executable = get_str("CFBundleExecutable");
+
+    // Read-only FairPlay encryption check on main Mach-O executable header
+    let mut is_encrypted_fairplay = false;
+    if let Some(prefix) = &app_prefix
+        && !executable.is_empty()
+    {
+        let exec_entry_name = format!("{prefix}{executable}");
+        if let Ok(mut exec_entry) = archive.by_name(&exec_entry_name) {
+            let mut header_buf = vec![0u8; (exec_entry.size() as usize).min(256 * 1024)];
+            if exec_entry.read_exact(&mut header_buf).is_ok() {
+                is_encrypted_fairplay = is_macho_fairplay_encrypted(&header_buf);
+            }
+        }
+    }
 
     Ok(IpaMetadata {
         app_name,
@@ -246,8 +423,12 @@ pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
         version: get_str("CFBundleVersion"),
         short_version: get_str("CFBundleShortVersionString"),
         min_os: get_str("MinimumOSVersion"),
-        executable: get_str("CFBundleExecutable"),
+        executable,
         size_bytes: meta.len(),
+        estimated_unpacked_bytes: total_unpacked,
+        has_extensions: !extension_names.is_empty(),
+        extension_names,
+        is_encrypted_fairplay,
     })
 }
 
@@ -1356,6 +1537,444 @@ pub extern "C" fn iloader_fast_refresh_profile(
     into_c_json(res)
 }
 
+// ---------------- LiveContainer Guest Extraction & Rust Guest Signing Adapter ----------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtractedGuestResult {
+    app_name: String,
+    bundle_id: String,
+    version: String,
+    short_version: String,
+    executable: String,
+    executable_path: String,
+    dest_app_dir: String,
+    unpacked_bytes: u64,
+    has_extensions: bool,
+    extension_names: Vec<String>,
+    is_encrypted_fairplay: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GuestSignResult {
+    signed: bool,
+    team_id: String,
+    cert_serial: String,
+    signed_files_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveCertificateStatus {
+    has_active_cert: bool,
+    team_id: String,
+    cert_serial: String,
+    machine_name: String,
+    active_certs_count: usize,
+}
+
+fn extract_guest_ipa_safe(ipa_path: &Path, dest_app_dir: &Path) -> Result<ExtractedGuestResult, String> {
+    let meta = inspect_ipa_file(ipa_path)?;
+    if meta.is_encrypted_fairplay {
+        return Err(
+            "IPA cifrado con FairPlay DRM (App Store). AppLoader no elude FairPlay ni DRM."
+                .to_string(),
+        );
+    }
+
+    let file = fs::File::open(ipa_path).map_err(|e| format!("Cannot open IPA: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid IPA archive: {e}"))?;
+
+    // Locate the Payload/<Name>.app/ prefix
+    let mut app_prefix: Option<String> = None;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|e| format!("ZIP entry error: {e}"))?;
+        let name = entry.name();
+        let parts: Vec<&str> = name.split('/').collect();
+        if parts.len() == 3
+            && parts[0] == "Payload"
+            && parts[1].ends_with(".app")
+            && parts[2] == "Info.plist"
+        {
+            app_prefix = Some(format!("Payload/{}/", parts[1]));
+            break;
+        }
+    }
+    let app_prefix = app_prefix.ok_or_else(|| "No Payload/*.app found in IPA".to_string())?;
+
+    // Atomic extraction via sibling `.staging` directory so interrupted imports never corrupt an existing guest
+    let parent = dest_app_dir
+        .parent()
+        .ok_or_else(|| "Invalid dest_app_dir parent".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| format!("Cannot create parent dir: {e}"))?;
+    let staging_name = format!(
+        ".{}.staging_{}",
+        dest_app_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("guest"),
+        std::process::id()
+    );
+    let staging_dir = parent.join(staging_name);
+    let _ = fs::remove_dir_all(&staging_dir);
+    fs::create_dir_all(&staging_dir).map_err(|e| format!("Cannot create staging dir: {e}"))?;
+
+    let mut extracted_bytes: u64 = 0;
+    let extract_res: Result<(), String> = (|| {
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| format!("ZIP error: {e}"))?;
+            let raw_name = entry.name().to_string();
+            if !is_safe_zip_rel_path(&raw_name) {
+                return Err(format!("Ruta ZIP insegura rechazada: {raw_name}"));
+            }
+            let Some(rel_in_app) = raw_name.strip_prefix(&app_prefix) else {
+                continue;
+            };
+            if rel_in_app.is_empty() {
+                continue;
+            }
+            if !is_safe_zip_rel_path(rel_in_app) {
+                return Err(format!("Ruta interna insegura rechazada: {rel_in_app}"));
+            }
+            // Strip embedded App Store / old _CodeSignature so fresh JIT-less signatures are clean
+            if rel_in_app == "_CodeSignature" || rel_in_app.starts_with("_CodeSignature/") {
+                continue;
+            }
+
+            let out_path = staging_dir.join(rel_in_app);
+            if entry.is_dir() {
+                fs::create_dir_all(&out_path)
+                    .map_err(|e| format!("Cannot create dir {}: {e}", out_path.display()))?;
+                continue;
+            }
+
+            extracted_bytes = extracted_bytes.saturating_add(entry.size());
+            if extracted_bytes > MAX_IPA_UNPACKED_BYTES {
+                return Err("El contenido extraído excede el límite seguro (3 GB)".to_string());
+            }
+
+            if let Some(p) = out_path.parent() {
+                fs::create_dir_all(p)
+                    .map_err(|e| format!("Cannot create parent {}: {e}", p.display()))?;
+            }
+            let mut out_file = fs::File::create(&out_path)
+                .map_err(|e| format!("Cannot create {}: {e}", out_path.display()))?;
+            std::io::copy(&mut entry, &mut out_file)
+                .map_err(|e| format!("Cannot extract {rel_in_app}: {e}"))?;
+
+            #[cfg(unix)]
+            if let Some(mode) = entry.unix_mode() {
+                use std::os::unix::fs::PermissionsExt;
+                // Preserve user rw(+x), avoid setuid/setgid bits
+                let safe_mode = (mode & 0o755) | 0o600;
+                let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(safe_mode));
+            }
+        }
+        Ok(())
+    })();
+
+    if let Err(e) = extract_res {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(e);
+    }
+
+    // Swap staging -> dest_app_dir atomically (preserving backup during swap if dest existed)
+    let backup_dir = if dest_app_dir.exists() {
+        let bk = parent.join(format!(
+            ".{}.prev_{}",
+            dest_app_dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("guest"),
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&bk);
+        fs::rename(dest_app_dir, &bk).map_err(|e| format!("Cannot backup previous bundle: {e}"))?;
+        Some(bk)
+    } else {
+        None
+    };
+
+    if let Err(e) = fs::rename(&staging_dir, dest_app_dir) {
+        if let Some(bk) = backup_dir {
+            let _ = fs::rename(bk, dest_app_dir);
+        }
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(format!("Cannot commit extracted guest bundle: {e}"));
+    }
+    if let Some(bk) = backup_dir {
+        let _ = fs::remove_dir_all(&bk);
+    }
+
+    let exec_path = dest_app_dir.join(&meta.executable);
+    if !exec_path.is_file() {
+        return Err(format!(
+            "No se encontró el ejecutable principal '{}' dentro del paquete extraído",
+            meta.executable
+        ));
+    }
+
+    Ok(ExtractedGuestResult {
+        app_name: meta.app_name,
+        bundle_id: meta.bundle_id,
+        version: meta.version,
+        short_version: meta.short_version,
+        executable: meta.executable,
+        executable_path: exec_path.to_string_lossy().to_string(),
+        dest_app_dir: dest_app_dir.to_string_lossy().to_string(),
+        unpacked_bytes: extracted_bytes,
+        has_extensions: meta.has_extensions,
+        extension_names: meta.extension_names,
+        is_encrypted_fairplay: false,
+    })
+}
+
+fn collect_macho_binaries_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            if path.file_name().and_then(|s| s.to_str()) == Some("_CodeSignature") {
+                continue;
+            }
+            collect_macho_binaries_recursive(&path, out);
+        } else if ft.is_file() && is_macho_magic_file(&path) {
+            out.push(path);
+        }
+    }
+}
+
+fn build_rust_cms_signer(cert_identity: &CertificateIdentity) -> Result<RustCryptoCmsSigner, String> {
+    let wwdr = X509Certificate::from_der(APPLE_WWDR_G3_CERTIFICATE_DER)
+        .map_err(|e| format!("Error parsing Apple WWDR G3 cert: {e}"))?;
+    let root = X509Certificate::from_der(APPLE_ROOT)
+        .map_err(|e| format!("Error parsing Apple Root cert: {e}"))?;
+    Ok(RustCryptoCmsSigner::new(
+        cert_identity.private_key.clone(),
+        cert_identity.certificate.clone(),
+        vec![cert_identity.certificate.clone(), wwdr, root],
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_extract_guest_ipa(
+    ipa_path: *const c_char,
+    dest_app_dir: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<ExtractedGuestResult, String> {
+        let ipa = cstr_to_string(ipa_path, "ipa_path")?;
+        let dest = cstr_to_string(dest_app_dir, "dest_app_dir")?;
+        extract_guest_ipa_safe(Path::new(&ipa), Path::new(&dest))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_sign_guest_bundle(
+    guest_app_dir: *const c_char,
+    host_bundle_id: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<GuestSignResult, String> {
+        let app_dir_str = cstr_to_string(guest_app_dir, "guest_app_dir")?;
+        let host_bid = cstr_to_string(host_bundle_id, "host_bundle_id")?;
+        let app_dir = PathBuf::from(&app_dir_str);
+        if !app_dir.is_dir() {
+            return Err("Directorio de aplicación invitada inexistente".to_string());
+        }
+
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero para firmar en modo JIT-less".to_string())?
+        };
+        let storage = make_storage()?;
+        let rt = runtime()?;
+
+        let sign_res = rt.block_on(async {
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            let email = sl.get_email().to_string();
+            let cert_identity = CertificateIdentity::retrieve(
+                "iLoaderIOS",
+                &email,
+                sl.get_dev_session(),
+                &team,
+                storage.as_ref(),
+                &MaxCertsBehavior::<MaxCertsCallbackBox>::Error,
+            )
+            .await
+            .map_err(|e| format!("No se pudo recuperar el certificado de firma activo: {e}"))?;
+
+            let signer = build_rust_cms_signer(&cert_identity)?;
+            let empty_entitlements = plist::Dictionary::new();
+            let mut binaries = Vec::new();
+            collect_macho_binaries_recursive(&app_dir, &mut binaries);
+            if binaries.is_empty() {
+                return Err("No se encontraron binarios Mach-O dentro de la aplicación invitada".to_string());
+            }
+
+            for bin in &binaries {
+                let ident = bin
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|n| format!("{host_bid}.guest.{n}"))
+                    .unwrap_or_else(|| host_bid.clone());
+                let cfg = MachOSigningConfig::new(
+                    &ident,
+                    &team.team_id,
+                    &empty_entitlements,
+                    Some(&signer),
+                );
+                sign_macho_file(bin, &cfg)
+                    .map_err(|e| format!("Error firmando {}: {e}", bin.display()))?;
+            }
+
+            Ok::<_, String>(GuestSignResult {
+                signed: true,
+                team_id: team.team_id,
+                cert_serial: cert_identity.get_serial_number(),
+                signed_files_count: binaries.len(),
+            })
+        });
+
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        sign_res
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_sign_macho_jitless(
+    macho_path: *const c_char,
+    identifier: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<GuestSignResult, String> {
+        let path_str = cstr_to_string(macho_path, "macho_path")?;
+        let ident = cstr_to_string(identifier, "identifier")?;
+        let path = PathBuf::from(&path_str);
+        if !path.is_file() {
+            return Err("Archivo Mach-O inexistente para firma JIT-less".to_string());
+        }
+
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero para probar JIT-less".to_string())?
+        };
+        let storage = make_storage()?;
+        let rt = runtime()?;
+
+        let sign_res = rt.block_on(async {
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            let email = sl.get_email().to_string();
+            let cert_identity = CertificateIdentity::retrieve(
+                "iLoaderIOS",
+                &email,
+                sl.get_dev_session(),
+                &team,
+                storage.as_ref(),
+                &MaxCertsBehavior::<MaxCertsCallbackBox>::Error,
+            )
+            .await
+            .map_err(|e| format!("No se pudo recuperar el certificado de firma activo: {e}"))?;
+
+            let signer = build_rust_cms_signer(&cert_identity)?;
+            let empty_entitlements = plist::Dictionary::new();
+            let cfg = MachOSigningConfig::new(
+                &ident,
+                &team.team_id,
+                &empty_entitlements,
+                Some(&signer),
+            );
+            sign_macho_file(&path, &cfg)
+                .map_err(|e| format!("Error firmando dylib JIT-less: {e}"))?;
+
+            Ok::<_, String>(GuestSignResult {
+                signed: true,
+                team_id: team.team_id,
+                cert_serial: cert_identity.get_serial_number(),
+                signed_files_count: 1,
+            })
+        });
+
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        sign_res
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_active_certificate_status() -> *mut c_char {
+    let res = (|| -> Result<ActiveCertificateStatus, String> {
+        let mut sl = {
+            let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
+            guard
+                .sideloader
+                .take()
+                .ok_or_else(|| "Inicia sesión con tu Apple ID primero".to_string())?
+        };
+        let storage = make_storage()?;
+        let rt = runtime()?;
+
+        let out = rt.block_on(async {
+            let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
+            let certs = sl
+                .get_dev_session()
+                .list_all_development_certs(&team, None)
+                .await
+                .map_err(|e| format!("list_all_development_certs: {e}"))?;
+            let email = sl.get_email().to_string();
+            match CertificateIdentity::retrieve(
+                "iLoaderIOS",
+                &email,
+                sl.get_dev_session(),
+                &team,
+                storage.as_ref(),
+                &MaxCertsBehavior::<MaxCertsCallbackBox>::Error,
+            )
+            .await
+            {
+                Ok(ci) => Ok::<_, String>(ActiveCertificateStatus {
+                    has_active_cert: true,
+                    team_id: team.team_id,
+                    cert_serial: ci.get_serial_number(),
+                    machine_name: ci.machine_name,
+                    active_certs_count: certs.len(),
+                }),
+                Err(_) => Ok::<_, String>(ActiveCertificateStatus {
+                    has_active_cert: false,
+                    team_id: team.team_id,
+                    cert_serial: String::new(),
+                    machine_name: String::new(),
+                    active_certs_count: certs.len(),
+                }),
+            }
+        });
+
+        if let Ok(mut guard) = state().lock() {
+            guard.sideloader = Some(sl);
+        }
+        out
+    })();
+    into_c_json(res)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1408,6 +2027,8 @@ mod tests {
         assert_eq!(meta.version, "42");
         assert_eq!(meta.min_os, "16.0");
         assert_eq!(meta.executable, "Demo");
+        assert!(!meta.is_encrypted_fairplay);
+        assert!(!meta.has_extensions);
         assert!(meta.size_bytes > 0);
 
         let c_path = CString::new(ipa_path.to_str().unwrap()).unwrap();
@@ -1415,7 +2036,34 @@ mod tests {
         assert_eq!(json["ok"], true);
         assert_eq!(json["data"]["bundleId"], "dev.isyco.demo");
 
+        // Test safe guest extraction roundtrip
+        let extracted_dest = tmp.join("ExtractedGuest.app");
+        let extracted = extract_guest_ipa_safe(&ipa_path, &extracted_dest).unwrap();
+        assert_eq!(extracted.bundle_id, "dev.isyco.demo");
+        assert!(Path::new(&extracted.executable_path).is_file());
+
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn zip_traversal_and_fairplay_detection_guards() {
+        assert!(is_safe_zip_rel_path("Payload/Demo.app/Info.plist"));
+        assert!(!is_safe_zip_rel_path("../evil"));
+        assert!(!is_safe_zip_rel_path("Payload/Demo.app/../../escape"));
+        assert!(!is_safe_zip_rel_path("/etc/passwd"));
+        assert!(!is_safe_zip_rel_path("Payload/\0evil"));
+
+        // Minimal Mach-O 64-bit header + LC_ENCRYPTION_INFO_64 (cmd=0x2c, cmdsize=24)
+        let mut macho = vec![0u8; 32 + 24];
+        macho[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes()); // MH_MAGIC_64
+        macho[16..20].copy_from_slice(&1u32.to_le_bytes()); // ncmds = 1
+        macho[32..36].copy_from_slice(&0x2cu32.to_le_bytes()); // LC_ENCRYPTION_INFO_64
+        macho[36..40].copy_from_slice(&24u32.to_le_bytes()); // cmdsize = 24
+        macho[48..52].copy_from_slice(&0u32.to_le_bytes()); // cryptid = 0 (unencrypted)
+        assert!(!is_macho_fairplay_encrypted(&macho));
+
+        macho[48..52].copy_from_slice(&1u32.to_le_bytes()); // cryptid = 1 (FairPlay)
+        assert!(is_macho_fairplay_encrypted(&macho));
     }
 
     #[test]

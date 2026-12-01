@@ -1,5 +1,5 @@
 version: 1
 bundleID: dev.isyco.iloaderios
 product: iLoaderIOS
-displayName: iLoader
+displayName: AppLoader
 infoPath: Info.plist

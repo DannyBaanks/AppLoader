@@ -53,6 +53,56 @@ public struct IpaMetadata: Codable, Equatable, Sendable {
     public let minOs: String
     public let executable: String
     public let sizeBytes: UInt64
+    public let estimatedUnpackedBytes: UInt64
+    public let hasExtensions: Bool
+    public let extensionNames: [String]
+    public let isEncryptedFairplay: Bool
+
+    public init(
+        appName: String,
+        bundleId: String,
+        version: String,
+        shortVersion: String,
+        minOs: String,
+        executable: String,
+        sizeBytes: UInt64,
+        estimatedUnpackedBytes: UInt64 = 0,
+        hasExtensions: Bool = false,
+        extensionNames: [String] = [],
+        isEncryptedFairplay: Bool = false
+    ) {
+        self.appName = appName
+        self.bundleId = bundleId
+        self.version = version
+        self.shortVersion = shortVersion
+        self.minOs = minOs
+        self.executable = executable
+        self.sizeBytes = sizeBytes
+        self.estimatedUnpackedBytes = estimatedUnpackedBytes
+        self.hasExtensions = hasExtensions
+        self.extensionNames = extensionNames
+        self.isEncryptedFairplay = isEncryptedFairplay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case appName, bundleId, version, shortVersion, minOs, executable, sizeBytes
+        case estimatedUnpackedBytes, hasExtensions, extensionNames, isEncryptedFairplay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.appName = try c.decode(String.self, forKey: .appName)
+        self.bundleId = try c.decode(String.self, forKey: .bundleId)
+        self.version = try c.decode(String.self, forKey: .version)
+        self.shortVersion = try c.decode(String.self, forKey: .shortVersion)
+        self.minOs = try c.decode(String.self, forKey: .minOs)
+        self.executable = try c.decode(String.self, forKey: .executable)
+        self.sizeBytes = try c.decode(UInt64.self, forKey: .sizeBytes)
+        self.estimatedUnpackedBytes = try c.decodeIfPresent(UInt64.self, forKey: .estimatedUnpackedBytes) ?? sizeBytes
+        self.hasExtensions = try c.decodeIfPresent(Bool.self, forKey: .hasExtensions) ?? false
+        self.extensionNames = try c.decodeIfPresent([String].self, forKey: .extensionNames) ?? []
+        self.isEncryptedFairplay = try c.decodeIfPresent(Bool.self, forKey: .isEncryptedFairplay) ?? false
+    }
 
     public var displayVersion: String {
         if !shortVersion.isEmpty && !version.isEmpty && shortVersion != version {

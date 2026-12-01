@@ -174,4 +174,38 @@ public enum RenewalPlanner {
         }
         return .unchanged(currentExpiresAt: profile.expirationDate)
     }
+
+    /// Determina qué aplicaciones contenidas necesitan refirmado JIT-less cuando el certificado
+    /// activo del equipo cambió, fue revocado o la app nunca se firmó con el certificado actual.
+    /// Evita refirmar invitados cuya firma siga siendo válida con el certificado vigente.
+    public static func containerAppsNeedingResign(
+        containers: [ContainerAppRecord],
+        activeCertSerial: String?
+    ) -> [ContainerAppRecord] {
+        containers.filter { $0.needsResign(activeCertSerial: activeCertSerial) }
+    }
+
+    /// Marca los contenedores desactualizados cuando cambia el certificado activo del host,
+    /// conservando intactos los que ya están firmados con el certificado vigente.
+    public static func reconcileContainerSignatures(
+        containers: [ContainerAppRecord],
+        activeCertSerial: String?
+    ) -> [ContainerAppRecord] {
+        guard let active = activeCertSerial, !active.isEmpty else {
+            return containers
+        }
+        return containers.map { app in
+            var copy = app
+            if let signed = app.signedCertSerial, !signed.isEmpty {
+                if signed.caseInsensitiveCompare(active) != .orderedSame {
+                    copy.status = .needsResign("El certificado activo cambió (\(active.prefix(8))…)")
+                } else if case .needsResign = copy.status {
+                    copy.status = .ready
+                }
+            } else {
+                copy.status = .needsResign("Sin firma JIT-less verificada")
+            }
+            return copy
+        }
+    }
 }

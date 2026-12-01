@@ -19,6 +19,76 @@ struct SettingsTabView: View {
         NavigationStack {
             List {
                 Section {
+                    LabeledContent(
+                        "Runtime compilado",
+                        value: vm.isContainerRuntimeCompiled ? "LiveContainer (JIT-less)" : "Variante nativa pura"
+                    )
+                    LabeledContent(
+                        "Extensión LiveProcess",
+                        value: vm.liveProcessBundleId ?? "No detectada"
+                    )
+                    .font(.caption)
+                    LabeledContent(
+                        "Inyección de tweaks externos",
+                        value: "Desactivada por defecto"
+                    )
+
+                    Button {
+                        vm.runJITLessDiagnostic()
+                    } label: {
+                        Label("Probar modo JIT-less (LC-04)", systemImage: "checkmark.shield.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.purple)
+                    .disabled(!vm.isContainerRuntimeCompiled || vm.isBusy)
+
+                    if let diag = vm.jitlessDiagnostic {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(diag.passed ? "LC-04 PASS" : "LC-04 FAIL")
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(diag.passed ? .green : .red)
+                            Text(diag.detail)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    Button {
+                        vm.runSecurityIsolationAudit()
+                    } label: {
+                        Label("Auditar aislamiento de credenciales (LC-12)", systemImage: "lock.shield.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!vm.isContainerRuntimeCompiled || vm.isBusy)
+
+                    if let audit = vm.securityAuditResult {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(audit.allSecurityBoundariesHold ? "LC-12 PASS (PID \(audit.childPid))" : "LC-12 REVISAR")
+                                .font(.caption.weight(.bold))
+                                .foregroundColor(audit.allSecurityBoundariesHold ? .green : .orange)
+                            LabeledContent("Extensión disponible", value: audit.extensionAvailable ? "Sí" : "No")
+                                .font(.caption2)
+                            LabeledContent("Admin FS bloqueado", value: audit.sandboxBlocked ? "Bloqueado ✓" : "EXPUESTO ✗")
+                                .font(.caption2)
+                            LabeledContent("Keychain Apple ID bloqueado", value: audit.keychainBlocked ? "Bloqueado ✓" : "EXPUESTO ✗")
+                                .font(.caption2)
+                            LabeledContent("JIT-less en LiveProcess", value: audit.jitlessInExtensionOK ? "PASS ✓" : "Omitido/Fallo")
+                                .font(.caption2)
+                            Text(audit.reportJSON)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundColor(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                } header: {
+                    Text("Runtime Contenedor (LiveContainer)")
+                } footer: {
+                    Text("Las apps contenidas se ejecutan en el proceso aislado LiveProcess.appex usando Security-Scoped Bookmarks limitados exclusivamente a su bundle y su carpeta de datos. AppLoader nunca expone Documents/iLoaderIOS ni el Keychain de Apple ID a invitados. LiveContainer ofrece separación lógica entre invitados (no es una máquina virtual).")
+                }
+
+                Section {
                     Toggle(
                         "Activar renovación automática",
                         isOn: Binding(
@@ -66,9 +136,9 @@ struct SettingsTabView: View {
                         }
                     }
                 } header: {
-                    Text("Renovación automática")
+                    Text("Renovación automática (modo nativo)")
                 } footer: {
-                    Text("Desactivada por defecto. iOS controla la ejecución en segundo plano (BGTaskScheduler) de forma oportunista y no garantiza intervalos exactos. Las renovaciones nunca revocan certificados automáticamente.")
+                    Text("Desactivada por defecto. iOS controla BGTaskScheduler de forma oportunista y no garantiza intervalos exactos. Las renovaciones nunca revocan certificados automáticamente.")
                 }
 
                 Section("Archivo de emparejamiento (.mobiledevicepairing)") {
@@ -120,13 +190,18 @@ struct SettingsTabView: View {
                     }
                 }
 
-                Section("Acerca de") {
+                Section("Acerca de y licencias") {
                     LabeledContent("Motor Rust", value: "iloader_ios_core \(vm.coreVersion)")
-                    LabeledContent("Stack", value: "isideload + idevice + SwiftUI")
+                    LabeledContent("Stack", value: "isideload + idevice + LiveContainer + SwiftUI")
+                    LabeledContent("Upstream LiveContainer", value: "f7965ef8 (AGPL-3.0)")
+                        .font(.caption)
                 }
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Ajustes")
+            .onAppear {
+                vm.refreshLiveProcessDetection()
+            }
             .sheet(isPresented: $showConsentSheet) {
                 AutoRenewalConsentSheet(
                     onAccept: {
@@ -164,8 +239,8 @@ private struct AutoRenewalConsentSheet: View {
         NavigationStack {
             List {
                 Section("Cómo funciona la renovación automática") {
-                    Label("Solo renovará las apps que autorices individualmente en la pestaña Apps (incluyendo iLoader si así lo decides).", systemImage: "checkmark.shield")
-                    Label("Comprueba vencimientos reales al abrir iLoader y solicita ventanas oportunistas en segundo plano (BGTaskScheduler).", systemImage: "clock.arrow.circlepath")
+                    Label("Solo renovará las apps nativas que autorices individualmente en Apps (incluyendo AppLoader si así lo decides).", systemImage: "checkmark.shield")
+                    Label("Comprueba vencimientos reales al abrir AppLoader y solicita ventanas oportunistas en segundo plano (BGTaskScheduler).", systemImage: "clock.arrow.circlepath")
                     Label("iOS decide cuándo ejecutar tareas en segundo plano: no se garantiza ejecución periódica exacta.", systemImage: "exclamationmark.triangle")
                     Label("Si falta StosVPN, pairing o sesión, te enviará una notificación local y nunca marcará la renovación como completada.", systemImage: "bell.badge")
                     Label("Conserva tus datos, contenedores y configuración; nunca revoca certificados automáticamente.", systemImage: "lock.shield")

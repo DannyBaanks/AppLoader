@@ -37,21 +37,64 @@ struct InstallTabView: View {
                                 .font(.caption)
                             LabeledContent("iOS mínimo", value: meta.minOs.isEmpty ? "—" : meta.minOs)
                                 .font(.caption)
-                            LabeledContent("Tamaño", value: meta.formattedSize)
+                            LabeledContent("Tamaño IPA", value: meta.formattedSize)
                                 .font(.caption)
+                            if meta.hasExtensions {
+                                LabeledContent(
+                                    "Extensiones (.appex)",
+                                    value: "\(meta.extensionNames.count) (\(meta.extensionNames.joined(separator: ", ")))"
+                                )
+                                .font(.caption)
+                            }
+                            LabeledContent(
+                                "Cifrado FairPlay DRM",
+                                value: meta.isEncryptedFairplay ? "Sí (bloqueado)" : "No"
+                            )
+                            .font(.caption)
+                            .foregroundColor(meta.isEncryptedFairplay ? .red : .secondary)
                         }
                         .padding(.vertical, 4)
                     }
                 }
 
-                Section("2. Opciones de firmado") {
-                    Toggle("Increased Memory Limit", isOn: $vm.settings.increasedMemoryLimit)
+                if let report = vm.selectedIpaCompatibility {
+                    Section("2. Evaluación de compatibilidad") {
+                        ModalityCompatibilityRow(
+                            title: "Nativa (iOS)",
+                            icon: "iphone",
+                            tint: .blue,
+                            compat: report.native
+                        )
+                        ModalityCompatibilityRow(
+                            title: "Contenedor (LiveContainer)",
+                            icon: "shippingbox.fill",
+                            tint: .purple,
+                            compat: vm.isContainerRuntimeCompiled
+                                ? report.container
+                                : ModalityCompatibility(
+                                    supported: false,
+                                    blockingReason: "Esta compilación corresponde a la variante nativa sin LiveContainer."
+                                )
+                        )
+                    }
+                }
+
+                Section("3. Opciones de firmado nativo") {
+                    Toggle("Increased Memory Limit (solo modo nativo)", isOn: $vm.settings.increasedMemoryLimit)
                         .onChange(of: vm.settings.increasedMemoryLimit) { _ in
                             vm.persistState()
                         }
                 }
 
-                Section("3. Acción") {
+                Section {
+                    let report = vm.selectedIpaCompatibility
+                    let nativeAllowed = (report?.native.supported ?? false) && vm.selectedIpaURL != nil && !vm.isBusy
+                    let containerAllowed = vm.isContainerRuntimeCompiled
+                        && (report?.container.supported ?? false)
+                        && vm.selectedIpaURL != nil
+                        && !vm.isBusy
+                    let exportAllowed = (report?.exportSigned.supported ?? false) && vm.selectedIpaURL != nil && !vm.isBusy
+
                     Button {
                         guard let url = vm.selectedIpaURL else { return }
                         vm.installIPA(
@@ -64,7 +107,17 @@ struct InstallTabView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(vm.selectedIpaURL == nil || vm.isBusy)
+                    .disabled(!nativeAllowed)
+
+                    Button {
+                        vm.importSelectedIPAToContainer()
+                    } label: {
+                        Label("Importar como aplicación contenida", systemImage: "shippingbox.and.arrow.backward.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.purple)
+                    .disabled(!containerAllowed)
 
                     Button {
                         vm.signSelectedIPAOnly()
@@ -73,7 +126,7 @@ struct InstallTabView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
-                    .disabled(vm.selectedIpaURL == nil || vm.isBusy)
+                    .disabled(!exportAllowed)
 
                     if let signedURL = vm.lastSignedIpaURL {
                         ShareLink(item: signedURL) {
@@ -83,16 +136,14 @@ struct InstallTabView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
                     }
-                }
-
-                Section {
-                    Text("Para instalar directamente desde el iPhone, importa tu archivo .mobiledevicepairing en Ajustes y mantén activo tu túnel local (StosVPN o WireGuard en 10.7.0.1).")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
+                } header: {
+                    Text("4. Seleccionar modalidad explícita")
+                } footer: {
+                    Text("AppLoader nunca cambia de modalidad automáticamente. Solo usa paquetes propios o cuya ejecución y modificación estén autorizadas; nunca elude FairPlay ni DRM.")
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Instalar IPA")
+            .navigationTitle("Importar IPA")
             .fileImporter(
                 isPresented: $showIpaPicker,
                 allowedContentTypes: ipaContentTypes,
@@ -108,5 +159,38 @@ struct InstallTabView: View {
                 }
             }
         }
+    }
+}
+
+private struct ModalityCompatibilityRow: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    let compat: ModalityCompatibility
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .foregroundColor(compat.supported ? tint : .red)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(compat.supported ? "Compatible" : "Bloqueada")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(compat.supported ? .green : .red)
+            }
+            if let reason = compat.blockingReason {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundColor(.red)
+            }
+            ForEach(compat.warnings, id: \.self) { warn in
+                Text("• \(warn)")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

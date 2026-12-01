@@ -2,6 +2,8 @@
 .bsp/
 .swiftpm/
 .xtool/
+build/
+third_party/LiveContainer/
 xtool/
 *.ipa
 *.app

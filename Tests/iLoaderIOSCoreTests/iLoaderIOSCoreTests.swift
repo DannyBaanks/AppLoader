@@ -274,4 +274,108 @@ final class iLoaderIOSCoreTests: XCTestCase {
             embeddedOld
         )
     }
+
+    func testContainerCompatibilityReconciliationAndSlotAllocation() throws {
+        let encryptedMeta = IpaMetadata(
+            appName: "EncryptedApp",
+            bundleId: "com.apple.storeapp",
+            version: "1",
+            shortVersion: "1.0",
+            minOs: "16.0",
+            executable: "EncryptedApp",
+            sizeBytes: 1_000_000,
+            isEncryptedFairplay: true
+        )
+        let encReport = IpaCompatibilityReport.evaluate(meta: encryptedMeta, deviceIOSVersion: "18.1")
+        XCTAssertFalse(encReport.native.supported)
+        XCTAssertFalse(encReport.container.supported)
+        XCTAssertNotNil(encReport.container.blockingReason)
+
+        let cleanMeta = IpaMetadata(
+            appName: "HelloGuest",
+            bundleId: "dev.isyco.helloguest",
+            version: "1",
+            shortVersion: "1.0",
+            minOs: "16.0",
+            executable: "HelloGuest",
+            sizeBytes: 512_000,
+            hasExtensions: true,
+            extensionNames: ["Widget.appex"],
+            isEncryptedFairplay: false
+        )
+        let okReport = IpaCompatibilityReport.evaluate(meta: cleanMeta, deviceIOSVersion: "18.1")
+        XCTAssertTrue(okReport.native.supported)
+        XCTAssertTrue(okReport.container.supported)
+        XCTAssertFalse(okReport.container.warnings.isEmpty)
+
+        XCTAssertEqual(ContainerSlotAllocator.nextKeychainGroupId(used: [1, 2, 4]), 3)
+        XCTAssertEqual(ContainerSlotAllocator.bundleFolderName(bundleId: "dev.isyco.demo"), "dev.isyco.demo.app")
+
+        // Reconciliation: only guests whose cert serial differs from active cert need re-sign
+        let validGuest = ContainerAppRecord(
+            bundleId: "dev.isyco.valid",
+            appName: "ValidGuest",
+            version: "1.0",
+            bundleFolderName: "dev.isyco.valid.app",
+            signedCertSerial: "AABBCC11"
+        )
+        let staleGuest = ContainerAppRecord(
+            bundleId: "dev.isyco.stale",
+            appName: "StaleGuest",
+            version: "1.0",
+            bundleFolderName: "dev.isyco.stale.app",
+            signedCertSerial: "OLD00001"
+        )
+        let reconciled = RenewalPlanner.reconcileContainerSignatures(
+            containers: [validGuest, staleGuest],
+            activeCertSerial: "AABBCC11"
+        )
+        XCTAssertEqual(reconciled[0].status, .ready)
+        XCTAssertTrue(reconciled[1].needsResign(activeCertSerial: "AABBCC11"))
+        XCTAssertEqual(
+            RenewalPlanner.containerAppsNeedingResign(containers: reconciled, activeCertSerial: "AABBCC11").map(\.bundleId),
+            ["dev.isyco.stale"]
+        )
+    }
+
+    func testContainerStorePersistenceAndJournalRoundTrip() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("iloader_container_store_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = AppLibraryStore(directory: tmp)
+        let guest = ContainerAppRecord(
+            bundleId: "dev.isyco.guestdemo",
+            appName: "Guest Demo",
+            version: "1.0.0",
+            bundleFolderName: "dev.isyco.guestdemo.app",
+            dataUUID: "11111111-2222-3333-4444-555555555555",
+            keychainGroupId: 2,
+            signedCertSerial: "CERT1234",
+            signedTeamId: "TEAM1234",
+            sizeBytes: 2_097_152
+        )
+        let s1 = try store.upsertContainerApp(guest)
+        XCTAssertEqual(s1.containerApps.count, 1)
+        XCTAssertEqual(s1.containerApps.first?.dataUUID, "11111111-2222-3333-4444-555555555555")
+
+        var updatedState = store.load()
+        updatedState.pendingJournal = OperationJournalEntry(
+            operationKind: "container_import",
+            targetBundleId: "dev.isyco.guestdemo",
+            targetName: "Guest Demo",
+            modality: .container,
+            stage: "signing_jitless"
+        )
+        updatedState.lastKnownCertSerial = "CERT1234"
+        try store.save(updatedState)
+
+        let reloaded = store.load()
+        XCTAssertEqual(reloaded.containerApps.first?.keychainGroupId, 2)
+        XCTAssertEqual(reloaded.pendingJournal?.stage, "signing_jitless")
+        XCTAssertEqual(reloaded.lastKnownCertSerial, "CERT1234")
+
+        let s2 = try store.removeContainerApp(bundleFolderName: "dev.isyco.guestdemo.app")
+        XCTAssertTrue(s2.containerApps.isEmpty)
+    }
 }

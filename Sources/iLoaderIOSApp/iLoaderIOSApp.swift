@@ -4,11 +4,25 @@ import iLoaderIOSCore
 @main
 struct iLoaderIOSApp: App {
     @StateObject private var vm = AppViewModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootTabView()
                 .environmentObject(vm)
+                .onAppear {
+                    BackgroundRenewalManager.shared.register(viewModel: vm)
+                }
+                .onChange(of: scenePhase) { newPhase in
+                    switch newPhase {
+                    case .active:
+                        vm.onAppBecameActive()
+                    case .background:
+                        vm.onAppMovedToBackground()
+                    default:
+                        break
+                    }
+                }
         }
     }
 }

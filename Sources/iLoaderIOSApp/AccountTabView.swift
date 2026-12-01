@@ -5,6 +5,7 @@ struct AccountTabView: View {
     @EnvironmentObject private var vm: AppViewModel
     @State private var email: String = ""
     @State private var password: String = ""
+    @State private var saveToKeychain: Bool = true
 
     var body: some View {
         NavigationStack {
@@ -14,6 +15,7 @@ struct AccountTabView: View {
                         LabeledContent("Apple ID", value: login.email)
                         LabeledContent("Equipo", value: login.teamName)
                         LabeledContent("Team ID", value: login.teamId)
+                        LabeledContent("Keychain", value: vm.hasKeychainCredentials ? "Guardado" : "Solo memoria")
 
                         Button {
                             vm.refreshDeveloperAssets()
@@ -23,7 +25,7 @@ struct AccountTabView: View {
                         .disabled(vm.isBusy)
 
                         Button(role: .destructive) {
-                            vm.logout()
+                            vm.logout(clearKeychain: false)
                         } label: {
                             Label("Cerrar sesión", systemImage: "rectangle.portrait.and.arrow.right")
                         }
@@ -86,26 +88,32 @@ struct AccountTabView: View {
                         }
                     }
                 } else {
-                    Section("Iniciar sesión con Apple ID") {
+                    Section {
                         TextField("correo@icloud.com", text: $email)
                             .keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         SecureField("Contraseña", text: $password)
 
-                        Toggle("Revocar certificado viejo automáticamente", isOn: $vm.settings.autoRevokeMaxCerts)
+                        Toggle("Guardar en Keychain (para renovación)", isOn: $saveToKeychain)
+
+                        Toggle("Revocar certificado viejo al iniciar sesión", isOn: $vm.settings.autoRevokeMaxCerts)
                             .onChange(of: vm.settings.autoRevokeMaxCerts) { _ in
                                 vm.persistState()
                             }
 
                         Button {
-                            vm.login(email: email, password: password)
+                            vm.login(email: email, password: password, saveToKeychain: saveToKeychain)
                         } label: {
                             Label("Iniciar sesión", systemImage: "key.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(vm.isBusy)
+                    } header: {
+                        Text("Iniciar sesión con Apple ID")
+                    } footer: {
+                        Text("Las credenciales guardadas se almacenan cifradas en el Keychain de iOS y nunca se registran en logs. Las renovaciones automáticas nunca revocan certificados por su cuenta.")
                     }
 
                     Section("Servidor Anisette v3") {

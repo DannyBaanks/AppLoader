@@ -46,6 +46,8 @@ if isIOSBuild {
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("CoreFoundation"),
                 .linkedFramework("Foundation"),
+                .linkedFramework("UserNotifications"),
+                .linkedFramework("BackgroundTasks"),
                 .linkedLibrary("resolv"),
                 .linkedLibrary("c"),
             ]

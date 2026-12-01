@@ -13,7 +13,9 @@ struct PendingTwoFactorPrompt: Identifiable {
 final class AppViewModel: ObservableObject {
     @Published var coreVersion: String = "0.1.0"
     @Published var settings: SideloadSettings = SideloadSettings()
+    @Published var renewalSettings: RenewalSettings = RenewalSettings()
     @Published var installedApps: [InstalledAppRecord] = []
+    @Published var hasKeychainCredentials: Bool = false
 
     @Published var loginInfo: LoginInfo?
     @Published var certificates: [CertInfo] = []
@@ -40,10 +42,13 @@ final class AppViewModel: ObservableObject {
     @Published var twoFactorPrompt: PendingTwoFactorPrompt?
 
     private let store: AppLibraryStore
+    private let serializer = OperationSerializer()
     private let baseDir: URL
     private let ipasDir: URL
     private let signedDir: URL
     private let pairingDir: URL
+    private var pendingSelfRenewal: SelfRenewalCheckpoint?
+    private var hasCheckedForegroundOnThisActivation = false
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -60,8 +65,11 @@ final class AppViewModel: ObservableObject {
 
         let loaded = store.load()
         self.settings = loaded.settings
+        self.renewalSettings = loaded.renewalSettings
         self.installedApps = loaded.installedApps
         self.pairingPath = loaded.pairingFilePath
+        self.pendingSelfRenewal = loaded.pendingSelfRenewal
+        self.hasKeychainCredentials = KeychainStore.hasCredentials()
 
         let rustStorage = baseDir.appendingPathComponent("rust-storage", isDirectory: true)
         try? FileManager.default.createDirectory(at: rustStorage, withIntermediateDirectories: true)
@@ -74,18 +82,233 @@ final class AppViewModel: ObservableObject {
                 self.pairingSummary = try? RustBridge.inspectPairing(path: p)
             }
         } catch {
-            self.errorMessage = error.localizedDescription
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
+
+        syncSelfAppRecordAndVerifyCheckpoint()
+        rescheduleAlertsAndBackground()
     }
 
     func persistState() {
         let state = AppLibraryState(
             settings: settings,
+            renewalSettings: renewalSettings,
             installedApps: installedApps,
-            pairingFilePath: pairingPath
+            pairingFilePath: pairingPath,
+            pendingSelfRenewal: pendingSelfRenewal
         )
         try? store.save(state)
     }
+
+    private func rescheduleAlertsAndBackground() {
+        NotificationManager.rescheduleExpiryNotifications(
+            apps: installedApps,
+            settings: renewalSettings
+        )
+        BackgroundRenewalManager.shared.scheduleNextIfNeeded(
+            apps: installedApps,
+            settings: renewalSettings
+        )
+    }
+
+    // MARK: - Self-app (iLoader) real provisioning profile + post-relaunch verification
+
+    private func readCurrentSelfProvisioningProfile() -> ProvisioningProfileInfo? {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") else {
+            return nil
+        }
+        return ProvisioningParser.parse(fileURL: url)
+    }
+
+    func syncSelfAppRecordAndVerifyCheckpoint() {
+        let selfBundleId = Bundle.main.bundleIdentifier ?? "dev.isyco.iloaderios"
+        let selfVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+        let profile = readCurrentSelfProvisioningProfile()
+        let now = Date()
+
+        if let idx = installedApps.firstIndex(where: { $0.isSelfApp || $0.bundleId == selfBundleId }) {
+            installedApps[idx].isSelfApp = true
+            installedApps[idx].version = selfVersion
+            if let profile {
+                installedApps[idx].expiresAt = profile.expirationDate
+                installedApps[idx].expiryIsFromProfile = true
+                if let created = profile.creationDate {
+                    installedApps[idx].signedAt = created
+                }
+            }
+            installedApps[idx].nextCheckAt = RenewalPlanner.nextCheckDate(
+                for: installedApps[idx],
+                settings: renewalSettings,
+                now: now
+            )
+        } else {
+            let defaultSelfIpa = ipasDir.appendingPathComponent("iLoaderIOS.ipa").path
+            let existingIpaPath = FileManager.default.fileExists(atPath: defaultSelfIpa) ? defaultSelfIpa : ""
+            var selfRec = InstalledAppRecord(
+                bundleId: selfBundleId,
+                appName: "iLoader",
+                version: selfVersion,
+                ipaLocalPath: existingIpaPath,
+                signedAt: profile?.creationDate ?? now,
+                expiresAt: profile?.expirationDate,
+                validityDays: 7,
+                expiryIsFromProfile: profile != nil,
+                increasedMemoryLimit: false,
+                autoRenewAuthorized: false,
+                isSelfApp: true
+            )
+            selfRec.nextCheckAt = RenewalPlanner.nextCheckDate(for: selfRec, settings: renewalSettings, now: now)
+            installedApps.insert(selfRec, at: 0)
+        }
+
+        if let checkpoint = pendingSelfRenewal {
+            let verification = RenewalPlanner.verifySelfRenewal(
+                checkpoint: checkpoint,
+                currentProfile: profile
+            )
+            if let idx = installedApps.firstIndex(where: { $0.isSelfApp || $0.bundleId == checkpoint.bundleId }) {
+                installedApps[idx].lastAttemptAt = checkpoint.attemptedAt
+                switch verification {
+                case .confirmed(let newExpiry):
+                    installedApps[idx].expiresAt = newExpiry
+                    installedApps[idx].expiryIsFromProfile = true
+                    installedApps[idx].lastAttemptResult = .succeeded
+                    installedApps[idx].nextCheckAt = RenewalPlanner.nextCheckDate(
+                        for: installedApps[idx],
+                        settings: renewalSettings,
+                        now: now
+                    )
+                    self.statusMessage = "Autorrenovación de iLoader verificada tras reiniciar: el perfil real fue actualizado."
+                    if renewalSettings.notificationsEnabled {
+                        NotificationManager.notifySelfRenewalConfirmed(appName: "iLoader")
+                    }
+                case .unchanged:
+                    let msg = "Tras reiniciar iLoader, la fecha del perfil no cambió; la autorrenovación no se completó."
+                    installedApps[idx].lastAttemptResult = .failed(msg)
+                    if renewalSettings.notificationsEnabled {
+                        NotificationManager.notifyRenewalFailure(appName: "iLoader", reason: msg)
+                    }
+                case .profileUnreadable:
+                    let msg = "No se pudo leer embedded.mobileprovision tras reiniciar iLoader para verificar la autorrenovación."
+                    installedApps[idx].lastAttemptResult = .failed(msg)
+                }
+            }
+            self.pendingSelfRenewal = nil
+        }
+
+        persistState()
+    }
+
+    func attachSelfIPA(from pickedURL: URL) {
+        let access = pickedURL.startAccessingSecurityScopedResource()
+        defer { if access { pickedURL.stopAccessingSecurityScopedResource() } }
+
+        do {
+            let dest = ipasDir.appendingPathComponent("iLoaderIOS.ipa")
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: pickedURL, to: dest)
+            let meta = try RustBridge.inspectIPA(path: dest.path)
+            if let idx = installedApps.firstIndex(where: { $0.isSelfApp }) {
+                installedApps[idx].ipaLocalPath = dest.path
+                installedApps[idx].version = meta.displayVersion
+                persistState()
+            }
+            self.statusMessage = "IPA de iLoader adjuntado (\(meta.formattedSize)). Ya puedes autorizar o ejecutar su autorrenovación."
+        } catch {
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Renewal Settings & Consent
+
+    func grantAutoRenewalConsent() {
+        renewalSettings.enabled = true
+        renewalSettings.consentGrantedAt = Date()
+        for i in installedApps.indices {
+            installedApps[i].nextCheckAt = RenewalPlanner.nextCheckDate(
+                for: installedApps[i],
+                settings: renewalSettings
+            )
+        }
+        persistState()
+        Task {
+            _ = await NotificationManager.requestPermission()
+            await MainActor.run {
+                self.rescheduleAlertsAndBackground()
+            }
+        }
+    }
+
+    func disableAutoRenewal() {
+        renewalSettings.enabled = false
+        persistState()
+        rescheduleAlertsAndBackground()
+    }
+
+    func updateThreshold(_ threshold: RenewalThresholdHours) {
+        renewalSettings.thresholdHours = threshold
+        for i in installedApps.indices {
+            installedApps[i].nextCheckAt = RenewalPlanner.nextCheckDate(
+                for: installedApps[i],
+                settings: renewalSettings
+            )
+        }
+        persistState()
+        rescheduleAlertsAndBackground()
+    }
+
+    func updateNotificationsEnabled(_ enabled: Bool) {
+        renewalSettings.notificationsEnabled = enabled
+        persistState()
+        Task {
+            if enabled {
+                _ = await NotificationManager.requestPermission()
+            }
+            await MainActor.run {
+                self.rescheduleAlertsAndBackground()
+            }
+        }
+    }
+
+    func setAppAutoRenewAuthorized(bundleId: String, authorized: Bool) {
+        guard let idx = installedApps.firstIndex(where: { $0.bundleId == bundleId }) else { return }
+        installedApps[idx].autoRenewAuthorized = authorized
+        installedApps[idx].nextCheckAt = RenewalPlanner.nextCheckDate(
+            for: installedApps[idx],
+            settings: renewalSettings
+        )
+        persistState()
+        rescheduleAlertsAndBackground()
+    }
+
+    func clearKeychainCredentials() {
+        KeychainStore.clear()
+        self.hasKeychainCredentials = false
+        self.statusMessage = "Credenciales eliminadas del Keychain."
+    }
+
+    // MARK: - Foreground Check
+
+    func onAppBecameActive() {
+        syncSelfAppRecordAndVerifyCheckpoint()
+        rescheduleAlertsAndBackground()
+        guard renewalSettings.enabled, !hasCheckedForegroundOnThisActivation else { return }
+        hasCheckedForegroundOnThisActivation = true
+        let due = RenewalPlanner.dueApps(apps: installedApps, settings: renewalSettings)
+        guard !due.isEmpty else { return }
+        Task {
+            _ = await self.runOpportunisticRenewal(triggerLabel: "Comprobación al abrir iLoader")
+        }
+    }
+
+    func onAppMovedToBackground() {
+        hasCheckedForegroundOnThisActivation = false
+        rescheduleAlertsAndBackground()
+    }
+
+    // MARK: - Pairing & Device Probe
 
     func importPairingFile(from pickedURL: URL) {
         let access = pickedURL.startAccessingSecurityScopedResource()
@@ -104,7 +327,7 @@ final class AppViewModel: ObservableObject {
             persistState()
             self.statusMessage = "Pairing importado (\(summary.udid.prefix(12))…)"
         } catch {
-            self.errorMessage = error.localizedDescription
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
     }
 
@@ -138,11 +361,13 @@ final class AppViewModel: ObservableObject {
                     self.deviceProbe = info
                     self.statusMessage = "Conectado a \(info.name) (iOS \(info.iosVersion))"
                 case .failure(let err):
-                    self.errorMessage = err.localizedDescription
+                    self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 }
             }
         }
     }
+
+    // MARK: - IPA Import & Account Auth
 
     func importIPA(from pickedURL: URL) {
         let access = pickedURL.startAccessingSecurityScopedResource()
@@ -162,11 +387,11 @@ final class AppViewModel: ObservableObject {
             self.lastSignedIpaURL = nil
             self.statusMessage = "IPA cargado: \(meta.appName) \(meta.displayVersion)"
         } catch {
-            self.errorMessage = error.localizedDescription
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
     }
 
-    func login(email rawEmail: String, password: String) {
+    func login(email rawEmail: String, password: String, saveToKeychain: Bool) {
         let email: String
         let anisette: String
         do {
@@ -200,7 +425,7 @@ final class AppViewModel: ObservableObject {
                     tfaHandler: { methodJson in
                         let sem = DispatchSemaphore(value: 0)
                         var enteredCode: String?
-                        DispatchQueue.main.async {
+                        DispatchQueue.main.async { [weak self] in
                             self?.twoFactorPrompt = PendingTwoFactorPrompt(
                                 methodSummary: methodJson
                             ) { code in
@@ -213,7 +438,7 @@ final class AppViewModel: ObservableObject {
                     }
                 )
             }
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isBusy = false
                 self.progressValue = 0
@@ -221,24 +446,32 @@ final class AppViewModel: ObservableObject {
                 switch result {
                 case .success(let info):
                     self.loginInfo = info
+                    if saveToKeychain {
+                        _ = KeychainStore.save(email: email, password: password)
+                        self.hasKeychainCredentials = KeychainStore.hasCredentials()
+                    }
                     self.statusMessage = "Sesión iniciada como \(info.email)"
                     self.refreshDeveloperAssets()
                 case .failure(let err):
-                    self.errorMessage = err.localizedDescription
+                    self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 }
             }
         }
     }
 
-    func logout() {
+    func logout(clearKeychain: Bool = false) {
         do {
             try RustBridge.logout()
             self.loginInfo = nil
             self.certificates = []
             self.appIdsPayload = nil
+            if clearKeychain {
+                KeychainStore.clear()
+                self.hasKeychainCredentials = false
+            }
             self.statusMessage = "Sesión cerrada."
         } catch {
-            self.errorMessage = error.localizedDescription
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
     }
 
@@ -247,7 +480,7 @@ final class AppViewModel: ObservableObject {
             try RustBridge.resetAnisette()
             self.statusMessage = "Estado Anisette reiniciado."
         } catch {
-            self.errorMessage = error.localizedDescription
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
     }
 
@@ -271,9 +504,9 @@ final class AppViewModel: ObservableObject {
                     self.appIdsPayload = appIds
                 }
                 if case .failure(let err) = certsRes {
-                    self.errorMessage = err.localizedDescription
+                    self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 } else if case .failure(let err) = appIdsRes {
-                    self.errorMessage = err.localizedDescription
+                    self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 }
             }
         }
@@ -294,7 +527,7 @@ final class AppViewModel: ObservableObject {
                     self.certificates.removeAll { $0.serialNumber == serial }
                     self.statusMessage = "Certificado revocado."
                 case .failure(let err):
-                    self.errorMessage = err.localizedDescription
+                    self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 }
             }
         }
@@ -315,11 +548,13 @@ final class AppViewModel: ObservableObject {
                     self.statusMessage = "App ID eliminado."
                     self.refreshDeveloperAssets()
                 case .failure(let err):
-                    self.errorMessage = err.localizedDescription
+                    self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                 }
             }
         }
     }
+
+    // MARK: - Sign Only
 
     func signSelectedIPAOnly() {
         guard let ipaURL = selectedIpaURL, let meta = selectedIpaMeta else {
@@ -335,115 +570,400 @@ final class AppViewModel: ObservableObject {
         let outURL = signedDir.appendingPathComponent("\(safeBase)-signed.ipa")
         let incMem = settings.increasedMemoryLimit
 
-        isBusy = true
-        progressValue = 0.05
-        progressStage = "Preparando firmado…"
-
-        Task.detached { [ipaPath = ipaURL.path, outPath = outURL.path] in
-            let res = Result {
-                try RustBridge.signIPA(
-                    ipaPath: ipaPath,
-                    outIpaPath: outPath,
-                    increasedMemoryLimit: incMem
-                ) { prog, stage in
-                    DispatchQueue.main.async {
-                        self.progressValue = prog
-                        self.progressStage = stage
-                    }
+        Task {
+            await serializer.runSerialized {
+                await MainActor.run {
+                    self.isBusy = true
+                    self.progressValue = 0.05
+                    self.progressStage = "Preparando firmado…"
                 }
-            }
-            await MainActor.run {
-                self.isBusy = false
-                self.progressValue = 0
-                self.progressStage = ""
-                switch res {
-                case .success(let signed):
-                    self.lastSignedIpaURL = URL(fileURLWithPath: signed.signedIpaPath)
-                    self.statusMessage = "IPA firmado listo para exportar: \(signed.appName)"
-                case .failure(let err):
-                    self.errorMessage = err.localizedDescription
+                let res: Result<SignResult, Error> = await Task.detached {
+                    Result {
+                        try RustBridge.signIPA(
+                            ipaPath: ipaURL.path,
+                            outIpaPath: outURL.path,
+                            increasedMemoryLimit: incMem
+                        ) { prog, stage in
+                            DispatchQueue.main.async {
+                                self.progressValue = prog
+                                self.progressStage = stage
+                            }
+                        }
+                    }
+                }.value
+
+                await MainActor.run {
+                    self.isBusy = false
+                    self.progressValue = 0
+                    self.progressStage = ""
+                    switch res {
+                    case .success(let signed):
+                        self.lastSignedIpaURL = URL(fileURLWithPath: signed.signedIpaPath)
+                        self.statusMessage = "IPA firmado listo para exportar: \(signed.appName)"
+                    case .failure(let err):
+                        self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
+                    }
                 }
             }
         }
     }
 
+    // MARK: - Serialized Install & Renewal Core
+
     func installIPA(ipaPath: String, meta: IpaMetadata?, increasedMemoryLimit: Bool) {
-        guard loginInfo != nil else {
-            self.errorMessage = "Inicia sesión con tu Apple ID en la pestaña Cuenta."
-            return
-        }
-        guard let pairingPath else {
-            self.errorMessage = "Importa tu .mobiledevicepairing en Ajustes y activa StosVPN/WireGuard."
-            return
-        }
-        let hostIp: String
-        do {
-            hostIp = try Validators.validateHostIP(settings.hostIp)
-        } catch {
-            self.errorMessage = error.localizedDescription
-            return
-        }
-
-        isBusy = true
-        progressValue = 0.05
-        progressStage = "Iniciando firmado e instalación…"
-
-        Task.detached {
-            let res = Result {
-                try RustBridge.installIPA(
-                    ipaPath: ipaPath,
-                    pairingPath: pairingPath,
-                    hostIp: hostIp,
-                    increasedMemoryLimit: increasedMemoryLimit
-                ) { prog, stage in
-                    DispatchQueue.main.async {
-                        self.progressValue = prog
-                        self.progressStage = stage
-                    }
-                }
-            }
+        Task {
+            let outcome = await self.performSerializedInstallOrRenewal(
+                ipaPath: ipaPath,
+                bundleIdHint: meta?.bundleId,
+                appNameHint: meta?.appName,
+                versionHint: meta?.displayVersion ?? "1.0",
+                increasedMemoryLimit: increasedMemoryLimit,
+                isRenewal: false,
+                isSelfApp: false,
+                allowInteractive2FA: true
+            )
             await MainActor.run {
-                self.isBusy = false
-                self.progressValue = 0
-                self.progressStage = ""
-                switch res {
-                case .success(let installed):
-                    let record = InstalledAppRecord(
-                        bundleId: installed.bundleId,
-                        appName: installed.appName,
-                        version: meta?.displayVersion ?? "1.0",
-                        ipaLocalPath: ipaPath,
-                        signedAt: Date(),
-                        validityDays: 7,
-                        increasedMemoryLimit: increasedMemoryLimit
-                    )
-                    if let updated = try? self.store.upsertInstalledApp(record) {
-                        self.installedApps = updated.installedApps
-                    }
-                    self.statusMessage = "\(installed.appName) instalada en \(installed.deviceName)"
-                case .failure(let err):
-                    self.errorMessage = err.localizedDescription
+                switch outcome {
+                case .success(let name):
+                    self.statusMessage = "\(name) instalada en el iPhone."
+                case .failure(let msg):
+                    self.errorMessage = msg
                 }
             }
         }
     }
 
     func refreshInstalledApp(_ record: InstalledAppRecord) {
-        guard FileManager.default.fileExists(atPath: record.ipaLocalPath) else {
-            self.errorMessage = "No se encontró el .ipa local para \(record.appName). Reimpórtalo en Instalar."
+        Task {
+            let outcome = await self.performSerializedInstallOrRenewal(
+                ipaPath: record.ipaLocalPath,
+                bundleIdHint: record.bundleId,
+                appNameHint: record.appName,
+                versionHint: record.version,
+                increasedMemoryLimit: record.increasedMemoryLimit,
+                isRenewal: true,
+                isSelfApp: record.isSelfApp,
+                allowInteractive2FA: true
+            )
+            await MainActor.run {
+                switch outcome {
+                case .success(let name):
+                    self.statusMessage = "\(name) renovada correctamente."
+                case .failure(let msg):
+                    self.errorMessage = msg
+                }
+            }
+        }
+    }
+
+    /// Botón «Renovar todas ahora»: renueva en serie todas las apps con IPA disponible,
+    /// dejando el propio iLoader al final para no interrumpir el lote.
+    func renewAllNow() {
+        let targets = RenewalPlanner.orderForExecution(installedApps)
+        guard !targets.isEmpty else {
+            self.statusMessage = "No hay aplicaciones registradas para renovar."
             return
         }
-        let meta = try? RustBridge.inspectIPA(path: record.ipaLocalPath)
-        installIPA(
-            ipaPath: record.ipaLocalPath,
-            meta: meta,
-            increasedMemoryLimit: record.increasedMemoryLimit
+
+        Task {
+            var succeeded = 0
+            var failedMessages: [String] = []
+
+            for app in targets {
+                let res = await self.performSerializedInstallOrRenewal(
+                    ipaPath: app.ipaLocalPath,
+                    bundleIdHint: app.bundleId,
+                    appNameHint: app.appName,
+                    versionHint: app.version,
+                    increasedMemoryLimit: app.increasedMemoryLimit,
+                    isRenewal: true,
+                    isSelfApp: app.isSelfApp,
+                    allowInteractive2FA: true
+                )
+                switch res {
+                case .success:
+                    succeeded += 1
+                case .failure(let reason):
+                    failedMessages.append("\(app.appName): \(reason)")
+                }
+            }
+
+            await MainActor.run {
+                if failedMessages.isEmpty {
+                    self.statusMessage = "Renovación completada (\(succeeded)/\(targets.count) apps)."
+                } else {
+                    self.errorMessage = "Renovadas \(succeeded)/\(targets.count).\n" + failedMessages.joined(separator: "\n")
+                }
+            }
+        }
+    }
+
+    /// Renovación oportunista (al abrir iLoader o desde `BGTaskScheduler`).
+    /// Nunca afirma éxito si falta pairing, VPN, conectividad o autenticación.
+    @discardableResult
+    func runOpportunisticRenewal(triggerLabel: String) async -> Bool {
+        let due = RenewalPlanner.dueApps(apps: installedApps, settings: renewalSettings)
+        guard !due.isEmpty else { return true }
+
+        var allSucceeded = true
+        for app in due {
+            if Task.isCancelled { return false }
+            let res = await performSerializedInstallOrRenewal(
+                ipaPath: app.ipaLocalPath,
+                bundleIdHint: app.bundleId,
+                appNameHint: app.appName,
+                versionHint: app.version,
+                increasedMemoryLimit: app.increasedMemoryLimit,
+                isRenewal: true,
+                isSelfApp: app.isSelfApp,
+                allowInteractive2FA: false
+            )
+            if case .failure(let reason) = res {
+                allSucceeded = false
+                if renewalSettings.notificationsEnabled {
+                    NotificationManager.notifyRenewalFailure(
+                        appName: app.appName,
+                        reason: "\(triggerLabel): \(reason)"
+                    )
+                }
+            }
+        }
+        return allSucceeded
+    }
+
+    private enum OperationOutcome {
+        case success(String)
+        case failure(String)
+    }
+
+    /// Devuelve `nil` si la sesión está lista, o el mensaje de error humano si falló.
+    private func ensureAuthenticatedForRenewal(allowInteractive2FA: Bool) async -> String? {
+        if loginInfo != nil {
+            return nil
+        }
+        guard let creds = KeychainStore.load() else {
+            return "Falta autenticación de Apple ID. Inicia sesión en Cuenta y guarda tus credenciales en Keychain."
+        }
+        let anisette = (try? Validators.normalizeAnisetteURL(settings.anisetteUrl)) ?? "https://mac-ani.jkcoxson.com"
+        // NUNCA revocar certificados automáticamente durante renovaciones (`autoRevokeMaxCerts: false`)
+        let loginRes: Result<LoginInfo, Error> = await Task.detached { [weak self] in
+            Result {
+                try RustBridge.login(
+                    email: creds.email,
+                    password: creds.password,
+                    anisetteUrl: anisette,
+                    autoRevokeMaxCerts: false,
+                    tfaHandler: { methodJson in
+                        guard allowInteractive2FA else { return nil }
+                        let sem = DispatchSemaphore(value: 0)
+                        var enteredCode: String?
+                        DispatchQueue.main.async { [weak self] in
+                            self?.twoFactorPrompt = PendingTwoFactorPrompt(
+                                methodSummary: methodJson
+                            ) { code in
+                                enteredCode = code
+                                sem.signal()
+                            }
+                        }
+                        sem.wait()
+                        return enteredCode
+                    }
+                )
+            }
+        }.value
+
+        switch loginRes {
+        case .success(let info):
+            self.loginInfo = info
+            return nil
+        case .failure(let err):
+            return ErrorTranslator.humanize(err.localizedDescription)
+        }
+    }
+
+    private func recordAttemptOutcome(
+        bundleId: String?,
+        outcome: RenewalOutcome,
+        newExpiresAt: Date? = nil,
+        expiryIsFromProfile: Bool? = nil
+    ) {
+        guard let bundleId,
+              let idx = installedApps.firstIndex(where: { $0.bundleId == bundleId })
+        else { return }
+
+        let now = Date()
+        installedApps[idx].lastAttemptAt = now
+        installedApps[idx].lastAttemptResult = outcome
+        if let exp = newExpiresAt {
+            installedApps[idx].expiresAt = exp
+            installedApps[idx].signedAt = now
+        }
+        if let fromProfile = expiryIsFromProfile {
+            installedApps[idx].expiryIsFromProfile = fromProfile
+        }
+        installedApps[idx].nextCheckAt = RenewalPlanner.nextCheckDate(
+            for: installedApps[idx],
+            settings: renewalSettings,
+            now: now
         )
+        persistState()
+        rescheduleAlertsAndBackground()
+    }
+
+    private func performSerializedInstallOrRenewal(
+        ipaPath: String,
+        bundleIdHint: String?,
+        appNameHint: String?,
+        versionHint: String,
+        increasedMemoryLimit: Bool,
+        isRenewal: Bool,
+        isSelfApp: Bool,
+        allowInteractive2FA: Bool
+    ) async -> OperationOutcome {
+        await serializer.runSerialized {
+            // 1. Validar IPA local
+            guard !ipaPath.isEmpty, FileManager.default.fileExists(atPath: ipaPath) else {
+                let reason = isSelfApp
+                    ? "Adjunta primero iLoaderIOS.ipa en la tarjeta de iLoader para permitir su autorrenovación."
+                    : "No se encontró el archivo .ipa local. Reimpórtalo en la pestaña Instalar."
+                await MainActor.run {
+                    self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(reason))
+                }
+                return .failure(reason)
+            }
+
+            // 2. Validar pairing file
+            let pairPath = await MainActor.run { self.pairingPath }
+            guard let pairingPath = pairPath, FileManager.default.fileExists(atPath: pairingPath) else {
+                let reason = "Falta el archivo .mobiledevicepairing en Ajustes."
+                await MainActor.run {
+                    self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(reason))
+                }
+                return .failure(reason)
+            }
+
+            // 3. Validar IP del túnel
+            let hostIpResult: Result<String, Error> = await MainActor.run {
+                Result { try Validators.validateHostIP(self.settings.hostIp) }
+            }
+            let hostIp: String
+            switch hostIpResult {
+            case .success(let ip):
+                hostIp = ip
+            case .failure(let err):
+                let reason = err.localizedDescription
+                await MainActor.run {
+                    self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(reason))
+                }
+                return .failure(reason)
+            }
+
+            // 4. Verificar sesión Apple ID (o reautenticación silenciosa desde Keychain sin auto-revoke)
+            let authResult = await MainActor.run {
+                self.isBusy = true
+                self.progressValue = 0.04
+                self.progressStage = "Verificando sesión y conectividad…"
+            }
+            _ = authResult
+
+            if let reason = await self.ensureAuthenticatedForRenewal(allowInteractive2FA: allowInteractive2FA) {
+                await MainActor.run {
+                    self.isBusy = false
+                    self.progressValue = 0
+                    self.progressStage = ""
+                    self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(reason))
+                }
+                return .failure(reason)
+            }
+
+            // 5. Si es autorrenovación de iLoader, guardar checkpoint en disco ANTES de reemplazar el ejecutable
+            if isSelfApp, let bId = bundleIdHint {
+                await MainActor.run {
+                    let prevExpiry = self.installedApps.first(where: { $0.bundleId == bId })?.expiresAt ?? Date()
+                    self.pendingSelfRenewal = SelfRenewalCheckpoint(
+                        bundleId: bId,
+                        previousExpiresAt: prevExpiry,
+                        attemptedAt: Date()
+                    )
+                    self.recordAttemptOutcome(bundleId: bId, outcome: .pendingSelfVerification)
+                }
+            }
+
+            // 6. Ejecutar firmado + transferencia AFC + installation_proxy
+            let installRes: Result<InstallResult, Error> = await Task.detached {
+                Result {
+                    try RustBridge.installIPA(
+                        ipaPath: ipaPath,
+                        pairingPath: pairingPath,
+                        hostIp: hostIp,
+                        increasedMemoryLimit: increasedMemoryLimit
+                    ) { prog, stage in
+                        DispatchQueue.main.async {
+                            self.progressValue = prog
+                            self.progressStage = "\(appNameHint ?? "App"): \(stage)"
+                        }
+                    }
+                }
+            }.value
+
+            return await MainActor.run {
+                self.isBusy = false
+                self.progressValue = 0
+                self.progressStage = ""
+
+                switch installRes {
+                case .success(let installed):
+                    let realExpiry = ProvisioningParser.parseISO8601(installed.expiresAt)
+                    let now = Date()
+                    let existing = self.installedApps.first(where: { $0.bundleId == installed.bundleId })
+                    var record = InstalledAppRecord(
+                        bundleId: installed.bundleId,
+                        appName: installed.appName,
+                        version: versionHint,
+                        ipaLocalPath: ipaPath,
+                        signedAt: now,
+                        expiresAt: realExpiry,
+                        validityDays: 7,
+                        expiryIsFromProfile: realExpiry != nil,
+                        increasedMemoryLimit: increasedMemoryLimit,
+                        autoRenewAuthorized: existing?.autoRenewAuthorized ?? false,
+                        isSelfApp: isSelfApp || (existing?.isSelfApp ?? false),
+                        lastAttemptAt: now,
+                        lastAttemptResult: .succeeded
+                    )
+                    record.nextCheckAt = RenewalPlanner.nextCheckDate(
+                        for: record,
+                        settings: self.renewalSettings,
+                        now: now
+                    )
+                    if isSelfApp {
+                        self.pendingSelfRenewal = nil
+                    }
+                    if let updated = try? self.store.upsertInstalledApp(record) {
+                        self.installedApps = updated.installedApps
+                    }
+                    self.persistState()
+                    self.rescheduleAlertsAndBackground()
+                    return .success(installed.appName)
+
+                case .failure(let err):
+                    let human = ErrorTranslator.humanize(err.localizedDescription)
+                    if isSelfApp {
+                        self.pendingSelfRenewal = nil
+                    }
+                    self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(human))
+                    return .failure(human)
+                }
+            }
+        }
     }
 
     func removeInstalledRecord(_ record: InstalledAppRecord) {
+        guard !record.isSelfApp else { return }
         if let updated = try? store.removeInstalledApp(bundleId: record.bundleId) {
             self.installedApps = updated.installedApps
+            self.persistState()
+            self.rescheduleAlertsAndBackground()
         }
     }
 }

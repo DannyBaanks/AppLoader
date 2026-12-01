@@ -30,6 +30,16 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>iLoader se conecta al túnel local de tu iPhone (StosVPN / WireGuard) para instalar y refrescar aplicaciones firmadas sin PC.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>dev.isyco.iloaderios.refresh</string>
+		<string>dev.isyco.iloaderios.processing</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

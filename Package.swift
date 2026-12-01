@@ -1,4 +1,5 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
 
 // Dos modos, igual que ISyWebKit:
@@ -6,6 +7,10 @@ import PackageDescription
 // - iOS (`ILOADER_IOS_BUILD=1 xtool dev build -c release --ipa`): enlaza libiloader_ios_core.a
 //   (Rust aarch64-apple-ios) + CiLoaderCore + iLoaderIOS (app SwiftUI).
 let isIOSBuild = Context.environment["ILOADER_IOS_BUILD"] == "1"
+let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let rustLibDir = packageRoot
+    .appendingPathComponent("rust-core/target/aarch64-apple-ios/release")
+    .path
 
 var targets: [Target] = [
     .target(
@@ -34,7 +39,7 @@ if isIOSBuild {
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [
                 .unsafeFlags([
-                    "-L", "rust-core/target/aarch64-apple-ios/release",
+                    "-L", rustLibDir,
                     "-liloader_ios_core",
                 ]),
                 .linkedFramework("Security"),

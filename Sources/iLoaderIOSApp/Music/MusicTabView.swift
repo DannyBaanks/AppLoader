@@ -3,8 +3,9 @@ import UniformTypeIdentifiers
 import iLoaderIOSCore
 
 private enum MusicSection: String, CaseIterable, Identifiable {
+    case youtube = "YouTube"
+    case songs = "Descargadas"
     case home = "Inicio"
-    case songs = "Canciones"
     case artists = "Artistas"
     case albums = "Álbumes"
     case playlists = "Playlists"
@@ -15,14 +16,21 @@ private enum MusicSection: String, CaseIterable, Identifiable {
 struct MusicTabView: View {
     @ObservedObject var library: LibraryStore
     @ObservedObject var audio: AudioEngine
+    @StateObject private var ytStore: YouTubeDownloadStore
 
-    @State private var section: MusicSection = .home
+    @State private var section: MusicSection = .youtube
     @State private var query = ""
     @State private var showSettings = false
     @State private var showMetadata = false
     @State private var showFileImporter = false
     @State private var showCreatePlaylist = false
     @State private var newPlaylistName = ""
+
+    init(library: LibraryStore, audio: AudioEngine) {
+        self.library = library
+        self.audio = audio
+        _ytStore = StateObject(wrappedValue: YouTubeDownloadStore(musicRootURL: library.musicRootURL))
+    }
 
     var body: some View {
         NavigationStack {
@@ -35,6 +43,8 @@ struct MusicTabView: View {
 
                 Group {
                     switch section {
+                    case .youtube:
+                        YouTubeDownloadView(store: ytStore, library: library)
                     case .home:
                         homeContent
                     case .songs:

@@ -426,3 +426,95 @@ public struct MusicNameParse: Codable, Equatable {
     public let alternatives: [String]
     public let currentCover: String?
 }
+
+// MARK: - Túnel directo YouTube -> iPhone (FFI)
+
+public struct YtTrackKind: Codable, Equatable, Hashable {
+    public let label: String
+    public let confidence: Int
+    public let evidence: [String]
+
+    public var isLikelyMusic: Bool {
+        label == "music" || label == "unknown"
+    }
+
+    public var displayBadge: String {
+        switch label {
+        case "music": return "Música"
+        case "short": return "Short"
+        case "video": return "Video"
+        default: return "Sin clasificar"
+        }
+    }
+}
+
+public struct YtTrackEntry: Identifiable, Codable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+    public let cleanName: String
+    public let url: String
+    public let channel: String?
+    public let durationSecs: Double?
+    public let thumbnailUrl: String?
+    public let index: Int
+    public let available: Bool
+    public let kind: YtTrackKind
+
+    public var formattedDuration: String {
+        guard let d = durationSecs, d.isFinite, d > 0 else { return "--:--" }
+        let total = Int(d.rounded())
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
+    }
+}
+
+public struct YtPlaylistInfo: Codable, Equatable {
+    public let title: String
+    public let kind: String
+    public let entries: [YtTrackEntry]
+    public let total: Int?
+}
+
+public struct YtPlaylistSummary: Identifiable, Codable, Equatable, Hashable {
+    public let id: String
+    public let title: String
+    public let itemCount: Int
+}
+
+public struct YtOAuthStatus: Codable, Equatable {
+    public let hasConfig: Bool
+    public let connected: Bool
+
+    public static let empty = YtOAuthStatus(hasConfig: false, connected: false)
+}
+
+public struct YtOAuthLoginStart: Codable, Equatable {
+    public let authUrl: String
+    public let redirectUri: String
+    public let state: String
+}
+
+public struct YtDownloadResult: Codable, Equatable {
+    public let videoId: String
+    public let title: String
+    public let channel: String?
+    public let cleanName: String
+    public let durationSecs: Double?
+    public let thumbnailUrl: String?
+    public let mimeType: String
+    public let itag: Int
+    public let bytesDownloaded: Int64
+    public let destPath: String
+}
+
+public struct YtBasicTagResult: Codable, Equatable {
+    public let tagged: Bool
+    public let coverEmbedded: Bool
+    public let title: String
+    public let artist: String?
+}

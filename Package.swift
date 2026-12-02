@@ -81,6 +81,7 @@ if isIOSBuild {
                 .linkedFramework("CoreFoundation"),
                 .linkedFramework("Foundation"),
                 .linkedFramework("UIKit"),
+                .linkedFramework("SafariServices"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("MediaPlayer"),
                 .linkedFramework("CoreMedia"),

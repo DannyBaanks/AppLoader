@@ -120,6 +120,39 @@ char *iloader_music_revert_tags(
     const char *indices_json
 );
 
+// Túnel directo YouTube -> iPhone (búsqueda, playlists, OAuth2 PKCE, descarga M4A directa)
+char *iloader_yt_resolve(const char *input);
+char *iloader_yt_download_audio(
+    const char *video_id,
+    const char *dest_path,
+    iloader_progress_callback_t progress_cb,
+    void *progress_ctx
+);
+char *iloader_yt_write_basic_tags(
+    const char *file_path,
+    const char *title,
+    const char *artist,
+    const char *album,
+    const char *thumbnail_url
+);
+char *iloader_yt_oauth_status(const char *config_dir);
+char *iloader_yt_oauth_import_json(const char *config_dir, const char *raw_json);
+char *iloader_yt_oauth_save_config(
+    const char *config_dir,
+    const char *client_id,
+    const char *client_secret
+);
+char *iloader_yt_oauth_begin_login(const char *config_dir);
+char *iloader_yt_oauth_wait_login(const char *config_dir);
+char *iloader_yt_oauth_cancel_login(void);
+char *iloader_yt_oauth_disconnect(const char *config_dir);
+char *iloader_yt_oauth_list_playlists(const char *config_dir);
+char *iloader_yt_oauth_list_playlist_items(
+    const char *config_dir,
+    const char *playlist_id,
+    const char *title
+);
+
 #ifdef __cplusplus
 }
 #endif

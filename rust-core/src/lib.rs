@@ -2127,6 +2127,185 @@ pub extern "C" fn iloader_music_revert_tags(
     into_c_json(res)
 }
 
+fn cstr_opt(ptr: *const c_char, name: &str) -> Result<Option<String>, String> {
+    if ptr.is_null() {
+        return Ok(None);
+    }
+    let s = cstr_to_string(ptr, name)?;
+    if s.trim().is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(s))
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_resolve(input: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtPlaylistInfo, String> {
+        let query = cstr_to_string(input, "input")?;
+        let rt = runtime()?;
+        rt.block_on(music::youtube::yt_resolve_input(&query))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_download_audio(
+    video_id: *const c_char,
+    dest_path: *const c_char,
+    progress_cb: Option<ProgressCallback>,
+    progress_ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = SendPtr(progress_ctx);
+    let res = (|| -> Result<music::youtube::YtDownloadResult, String> {
+        let vid = cstr_to_string(video_id, "video_id")?;
+        let dest = cstr_to_string(dest_path, "dest_path")?;
+        let rt = runtime()?;
+        let on_progress = |frac: f32, stage: &str| {
+            emit_progress(progress_cb, ctx, frac, stage);
+        };
+        rt.block_on(music::youtube::download_youtube_audio(
+            &vid,
+            Path::new(&dest),
+            Some(&on_progress),
+        ))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_write_basic_tags(
+    file_path: *const c_char,
+    title: *const c_char,
+    artist: *const c_char,
+    album: *const c_char,
+    thumbnail_url: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtBasicTagResult, String> {
+        let path = cstr_to_string(file_path, "file_path")?;
+        let title_str = cstr_to_string(title, "title")?;
+        let artist_opt = cstr_opt(artist, "artist")?;
+        let album_opt = cstr_opt(album, "album")?;
+        let thumb_opt = cstr_opt(thumbnail_url, "thumbnail_url")?;
+        let rt = runtime()?;
+        rt.block_on(music::youtube::write_basic_youtube_tags(
+            Path::new(&path),
+            &title_str,
+            artist_opt.as_deref(),
+            album_opt.as_deref(),
+            thumb_opt.as_deref(),
+        ))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_status(config_dir: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtOAuthStatus, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        Ok(music::youtube::oauth_status(Path::new(&dir)))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_import_json(
+    config_dir: *const c_char,
+    raw_json: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtOAuthStatus, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        let raw = cstr_to_string(raw_json, "raw_json")?;
+        music::youtube::oauth_import_client_json(Path::new(&dir), &raw)
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_save_config(
+    config_dir: *const c_char,
+    client_id: *const c_char,
+    client_secret: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtOAuthStatus, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        let cid = cstr_to_string(client_id, "client_id")?;
+        let csec = cstr_to_string(client_secret, "client_secret")?;
+        music::youtube::oauth_save_config(Path::new(&dir), &cid, &csec)
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_begin_login(config_dir: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtOAuthLoginStart, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        let rt = runtime()?;
+        rt.block_on(music::youtube::oauth_begin_login(Path::new(&dir)))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_wait_login(config_dir: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtOAuthStatus, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        let rt = runtime()?;
+        rt.block_on(music::youtube::oauth_wait_login(Path::new(&dir)))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_cancel_login() -> *mut c_char {
+    let res = (|| -> Result<serde_json::Value, String> {
+        let rt = runtime()?;
+        rt.block_on(music::youtube::oauth_cancel_login());
+        Ok(serde_json::json!({ "cancelled": true }))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_disconnect(config_dir: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtOAuthStatus, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        let rt = runtime()?;
+        rt.block_on(music::youtube::oauth_disconnect(Path::new(&dir)))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_list_playlists(config_dir: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<Vec<music::youtube::YtPlaylistSummary>, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        let rt = runtime()?;
+        rt.block_on(music::youtube::oauth_list_playlists(Path::new(&dir)))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_yt_oauth_list_playlist_items(
+    config_dir: *const c_char,
+    playlist_id: *const c_char,
+    title: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<music::youtube::YtPlaylistInfo, String> {
+        let dir = cstr_to_string(config_dir, "config_dir")?;
+        let pid = cstr_to_string(playlist_id, "playlist_id")?;
+        let title_opt = cstr_opt(title, "title")?;
+        let rt = runtime()?;
+        rt.block_on(music::youtube::oauth_list_playlist_items(
+            Path::new(&dir),
+            &pid,
+            title_opt.as_deref(),
+        ))
+    })();
+    into_c_json(res)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -318,4 +318,115 @@ enum RustBridge {
         }
         return try ApiEnvelope<MusicRevertResult>.decode(json)
     }
+
+    // MARK: - Túnel directo YouTube -> iPhone (FFI)
+
+    static func ytResolve(input: String) throws -> YtPlaylistInfo {
+        let json = input.withCString { takeString(iloader_yt_resolve($0)) }
+        return try ApiEnvelope<YtPlaylistInfo>.decode(json)
+    }
+
+    static func ytDownloadAudio(
+        videoId: String,
+        destPath: String,
+        onProgress: @escaping (Float, String) -> Void
+    ) throws -> YtDownloadResult {
+        let box = ProgressBox(onProgress)
+        let ctx = Unmanaged.passUnretained(box).toOpaque()
+        let json = videoId.withCString { vPtr in
+            destPath.withCString { dPtr in
+                takeString(iloader_yt_download_audio(vPtr, dPtr, cProgressTrampoline, ctx))
+            }
+        }
+        return try ApiEnvelope<YtDownloadResult>.decode(json)
+    }
+
+    static func ytWriteBasicTags(
+        filePath: String,
+        title: String,
+        artist: String?,
+        album: String?,
+        thumbnailUrl: String?
+    ) throws -> YtBasicTagResult {
+        let aStr = artist ?? ""
+        let alStr = album ?? ""
+        let tStr = thumbnailUrl ?? ""
+        let json = filePath.withCString { fPtr in
+            title.withCString { tiPtr in
+                aStr.withCString { aPtr in
+                    alStr.withCString { alPtr in
+                        tStr.withCString { thPtr in
+                            takeString(iloader_yt_write_basic_tags(fPtr, tiPtr, aPtr, alPtr, thPtr))
+                        }
+                    }
+                }
+            }
+        }
+        return try ApiEnvelope<YtBasicTagResult>.decode(json)
+    }
+
+    static func ytOAuthStatus(configDir: String) throws -> YtOAuthStatus {
+        let json = configDir.withCString { takeString(iloader_yt_oauth_status($0)) }
+        return try ApiEnvelope<YtOAuthStatus>.decode(json)
+    }
+
+    static func ytOAuthImportJSON(configDir: String, rawJSON: String) throws -> YtOAuthStatus {
+        let json = configDir.withCString { dPtr in
+            rawJSON.withCString { jPtr in
+                takeString(iloader_yt_oauth_import_json(dPtr, jPtr))
+            }
+        }
+        return try ApiEnvelope<YtOAuthStatus>.decode(json)
+    }
+
+    static func ytOAuthSaveConfig(configDir: String, clientId: String, clientSecret: String) throws -> YtOAuthStatus {
+        let json = configDir.withCString { dPtr in
+            clientId.withCString { idPtr in
+                clientSecret.withCString { secPtr in
+                    takeString(iloader_yt_oauth_save_config(dPtr, idPtr, secPtr))
+                }
+            }
+        }
+        return try ApiEnvelope<YtOAuthStatus>.decode(json)
+    }
+
+    static func ytOAuthBeginLogin(configDir: String) throws -> YtOAuthLoginStart {
+        let json = configDir.withCString { takeString(iloader_yt_oauth_begin_login($0)) }
+        return try ApiEnvelope<YtOAuthLoginStart>.decode(json)
+    }
+
+    static func ytOAuthWaitLogin(configDir: String) throws -> YtOAuthStatus {
+        let json = configDir.withCString { takeString(iloader_yt_oauth_wait_login($0)) }
+        return try ApiEnvelope<YtOAuthStatus>.decode(json)
+    }
+
+    static func ytOAuthCancelLogin() {
+        _ = takeString(iloader_yt_oauth_cancel_login())
+    }
+
+    static func ytOAuthDisconnect(configDir: String) throws -> YtOAuthStatus {
+        let json = configDir.withCString { takeString(iloader_yt_oauth_disconnect($0)) }
+        return try ApiEnvelope<YtOAuthStatus>.decode(json)
+    }
+
+    static func ytOAuthListPlaylists(configDir: String) throws -> [YtPlaylistSummary] {
+        let json = configDir.withCString { takeString(iloader_yt_oauth_list_playlists($0)) }
+        return try ApiEnvelope<[YtPlaylistSummary]>.decode(json)
+    }
+
+    static func ytOAuthListPlaylistItems(
+        configDir: String,
+        playlistId: String,
+        title: String?
+    ) throws -> YtPlaylistInfo {
+        let tStr = title ?? ""
+        let json = configDir.withCString { dPtr in
+            playlistId.withCString { pPtr in
+                tStr.withCString { tPtr in
+                    takeString(iloader_yt_oauth_list_playlist_items(dPtr, pPtr, tPtr))
+                }
+            }
+        }
+        return try ApiEnvelope<YtPlaylistInfo>.decode(json)
+    }
 }

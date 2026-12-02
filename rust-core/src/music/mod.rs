@@ -11,6 +11,7 @@ pub mod fixtures;
 pub mod parse;
 pub mod providers;
 pub mod tagwrite;
+pub mod youtube;
 
 use std::collections::HashMap;
 use std::path::Path;

@@ -13,6 +13,7 @@ public enum ISyTheme {
     public static let textPrimary = Color.white
     public static let textSecondary = Color(red: 0.62, green: 0.62, blue: 0.70)
     public static let border = Color.white.opacity(0.08)
+    public static let danger = Color(red: 1.0, green: 0.34, blue: 0.38)
 
     public static let accentGradient = LinearGradient(
         colors: [neonGreen, electricPurple],

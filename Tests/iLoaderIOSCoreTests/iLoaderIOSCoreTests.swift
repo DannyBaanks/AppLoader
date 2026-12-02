@@ -424,4 +424,62 @@ final class iLoaderIOSCoreTests: XCTestCase {
         XCTAssertEqual(plan.providersUsed, ["itunes", "deezer"])
         XCTAssertTrue(plan.online)
     }
+
+    func testYouTubeTunnelDTODecoding() throws {
+        let playlistJson = """
+        {
+          "ok": true,
+          "data": {
+            "title": "Me gusta de YouTube Music",
+            "kind": "playlist",
+            "total": 2,
+            "entries": [
+              {
+                "id": "kJQP7kiw5Fk",
+                "title": "Luis Fonsi - Despacito ft. Daddy Yankee (Official Music Video)",
+                "cleanName": "Luis Fonsi - Despacito ft. Daddy Yankee",
+                "url": "https://www.youtube.com/watch?v=kJQP7kiw5Fk",
+                "channel": "LuisFonsiVEVO",
+                "durationSecs": 282.0,
+                "thumbnailUrl": "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
+                "index": 1,
+                "available": true,
+                "kind": {
+                  "label": "music",
+                  "confidence": 95,
+                  "evidence": ["Categoría Música"]
+                }
+              }
+            ]
+          }
+        }
+        """
+        let info = try ApiEnvelope<YtPlaylistInfo>.decode(playlistJson)
+        XCTAssertEqual(info.title, "Me gusta de YouTube Music")
+        XCTAssertEqual(info.entries.count, 1)
+        XCTAssertEqual(info.entries[0].formattedDuration, "4:42")
+        XCTAssertTrue(info.entries[0].kind.isLikelyMusic)
+        XCTAssertEqual(info.entries[0].kind.displayBadge, "Música")
+
+        let dlJson = """
+        {
+          "ok": true,
+          "data": {
+            "videoId": "kJQP7kiw5Fk",
+            "title": "Despacito",
+            "channel": "LuisFonsiVEVO",
+            "cleanName": "Luis Fonsi - Despacito",
+            "durationSecs": 282.0,
+            "thumbnailUrl": "https://i.ytimg.com/vi/kJQP7kiw5Fk/hqdefault.jpg",
+            "mimeType": "audio/mp4; codecs=\\"mp4a.40.2\\"",
+            "itag": 140,
+            "bytesDownloaded": 4557665,
+            "destPath": "/tmp/despacito.m4a"
+          }
+        }
+        """
+        let dl = try ApiEnvelope<YtDownloadResult>.decode(dlJson)
+        XCTAssertEqual(dl.itag, 140)
+        XCTAssertEqual(dl.bytesDownloaded, 4_557_665)
+    }
 }

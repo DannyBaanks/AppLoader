@@ -1,0 +1,5 @@
+version: 1
+bundleID: dev.isyco.guestprobe
+product: GuestProbe
+displayName: GuestProbe
+infoPath: Info.plist

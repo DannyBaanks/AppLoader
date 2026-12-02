@@ -1,0 +1,11 @@
+.build/
+.bsp/
+.swiftpm/
+.xtool/
+build/
+third_party/LiveContainer/
+xtool/
+*.ipa
+*.app
+rust-core/target/
+.DS_Store

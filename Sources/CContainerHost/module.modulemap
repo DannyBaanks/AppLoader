@@ -1,0 +1,4 @@
+module CContainerHost {
+    header "include/AppLoaderContainerHost.h"
+    export *
+}

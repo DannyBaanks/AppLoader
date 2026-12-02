@@ -6,7 +6,6 @@ import iLoaderIOSCore
 struct YouTubeDownloadView: View {
     @ObservedObject var store: YouTubeDownloadStore
     @ObservedObject var library: LibraryStore
-    @Environment(\.openURL) private var openURL
 
     @State private var showClientImporter = false
     @State private var showFolderPicker = false
@@ -14,26 +13,23 @@ struct YouTubeDownloadView: View {
     @State private var manualClientId = ""
     @State private var manualClientSecret = ""
     @State private var showOAuthAdvanced = false
-    @State private var showShareSheet = false
-
-    private let isyMusicURL = URL(string: "https://dannybaanks.github.io/ISyMusic/")!
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    searchAndLinkCard
-                    destinationFolderCard
-                        .fileImporter(
-                            isPresented: $showFolderPicker,
-                            allowedContentTypes: [.folder],
-                            allowsMultipleSelection: false
-                        ) { result in
-                            if case .success(let urls) = result, let url = urls.first {
-                                store.setCustomDownloadFolder(url: url)
-                            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                searchAndLinkCard
+                destinationFolderCard
+                    .fileImporter(
+                        isPresented: $showFolderPicker,
+                        allowedContentTypes: [.folder],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        if case .success(let urls) = result, let url = urls.first {
+                            store.setCustomDownloadFolder(url: url)
+                            library.reloadLibrary()
                         }
-                    oauthAccountCard
+                    }
+                oauthAccountCard
 
                     if store.isDownloading {
                         downloadProgressCard
@@ -80,13 +76,10 @@ struct YouTubeDownloadView: View {
                     } else {
                         emptyTipsCard
                     }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
             }
-
-            bottomISyMusicImportBar
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
         }
         .background(ISyTheme.background)
         .fileImporter(
@@ -109,9 +102,6 @@ struct YouTubeDownloadView: View {
         }
         .sheet(isPresented: $showManualOAuthSheet) {
             manualOAuthSheet
-        }
-        .sheet(isPresented: $showShareSheet) {
-            ShareActivitySheet(items: store.recentDownloadedURLs)
         }
     }
 
@@ -138,6 +128,7 @@ struct YouTubeDownloadView: View {
             if store.customFolderName != nil {
                 Button {
                     store.resetDownloadFolder()
+                    library.reloadLibrary()
                 } label: {
                     Image(systemName: "arrow.uturn.backward.circle")
                         .font(.title3)
@@ -163,63 +154,6 @@ struct YouTubeDownloadView: View {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(ISyTheme.border, lineWidth: 1)
         )
-    }
-
-    // MARK: - Botón directo inferior para importar al PWA de ISyMusic
-
-    private var bottomISyMusicImportBar: some View {
-        VStack(spacing: 6) {
-            Divider().overlay(ISyTheme.border)
-            HStack(spacing: 10) {
-                Button {
-                    openURL(isyMusicURL)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "music.note.house.fill")
-                            .font(.subheadline)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Importar al PWA de ISyMusic")
-                                .font(.subheadline.weight(.bold))
-                            Text("Carpeta: \(store.activeDownloadFolderLabel)")
-                                .font(.caption2)
-                                .opacity(0.85)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Image(systemName: "arrow.up.right.circle.fill")
-                            .font(.title3)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        LinearGradient(
-                            colors: [ISyTheme.electricPurple, ISyTheme.neonGreen.opacity(0.85)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        ),
-                        in: RoundedRectangle(cornerRadius: 14)
-                    )
-                    .foregroundStyle(.white)
-                }
-
-                if !store.recentDownloadedURLs.isEmpty {
-                    Button {
-                        showShareSheet = true
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.headline)
-                            .frame(width: 46, height: 46)
-                            .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
-                            .foregroundStyle(ISyTheme.neonGreen)
-                    }
-                    .accessibilityLabel("Compartir pistas descargadas")
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
-            .padding(.bottom, 10)
-        }
-        .background(ISyTheme.background)
     }
 
     // MARK: - Barra de búsqueda / URL directa
@@ -662,10 +596,10 @@ struct YouTubeDownloadView: View {
             Label("O conecta tu cuenta Google arriba para cargar tus «Me gusta» de YouTube Music (LM) y playlists privadas.", systemImage: "2.circle.fill")
                 .font(.caption)
                 .foregroundStyle(ISyTheme.textSecondary)
-            Label("Pulsa descargar: cada pista se convierte a .m4a estándar con portada/tags y se guarda en Archivos → En mi iPhone → AppLoader → Music.", systemImage: "3.circle.fill")
+            Label("Pulsa descargar: cada pista se convierte a .m4a estándar con portada/tags y se guarda en \(store.activeDownloadFolderLabel).", systemImage: "3.circle.fill")
                 .font(.caption)
                 .foregroundStyle(ISyTheme.textSecondary)
-            Label("Abre ISyMusic y dale Importar desde esa carpeta — ¡listo!", systemImage: "4.circle.fill")
+            Label("Edita metadatos en Descargadas si quieres, y luego abre tu app ISyMusic en Inicio → Importar.", systemImage: "4.circle.fill")
                 .font(.caption)
                 .foregroundStyle(ISyTheme.neonGreen)
         }
@@ -710,7 +644,7 @@ struct YouTubeDownloadView: View {
     }
 }
 
-// MARK: - SFSafariViewController + Share Sheet wrappers
+// MARK: - SFSafariViewController wrapper
 
 private struct SafariSheetView: UIViewControllerRepresentable {
     let url: URL
@@ -722,14 +656,4 @@ private struct SafariSheetView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
-}
-
-private struct ShareActivitySheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

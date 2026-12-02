@@ -161,6 +161,7 @@ struct MusicMetadataSheet: View {
 
         let currentSettings = settings
         let cacheDir = library.metadataCacheDirURL.path
+        let customFolder = library.customFolderURL
         isRunning = true
         progressValue = 0.05
         progressStage = "Iniciando análisis de \(requests.count) pista(s)…"
@@ -168,6 +169,8 @@ struct MusicMetadataSheet: View {
         errorBanner = nil
 
         Task.detached {
+            let scoped = customFolder?.startAccessingSecurityScopedResource() ?? false
+            defer { if scoped { customFolder?.stopAccessingSecurityScopedResource() } }
             do {
                 let response = try RustBridge.musicPlanTags(
                     requests: requests,
@@ -211,6 +214,7 @@ struct MusicMetadataSheet: View {
         }
         let currentSettings = settings
         let manifestDir = library.musicRootURL.path
+        let customFolder = library.customFolderURL
 
         isRunning = true
         progressValue = 0.05
@@ -219,6 +223,8 @@ struct MusicMetadataSheet: View {
         errorBanner = nil
 
         Task.detached {
+            let scoped = customFolder?.startAccessingSecurityScopedResource() ?? false
+            defer { if scoped { customFolder?.stopAccessingSecurityScopedResource() } }
             do {
                 let result = try RustBridge.musicApplyTags(
                     rows: applyRows,
@@ -249,6 +255,7 @@ struct MusicMetadataSheet: View {
     }
 
     private func runRevert(manifest: MusicManifestSummary) {
+        let customFolder = library.customFolderURL
         isRunning = true
         progressValue = 0.4
         progressStage = "Revirtiendo \(manifest.fileName)…"
@@ -256,6 +263,8 @@ struct MusicMetadataSheet: View {
         errorBanner = nil
 
         Task.detached {
+            let scoped = customFolder?.startAccessingSecurityScopedResource() ?? false
+            defer { if scoped { customFolder?.stopAccessingSecurityScopedResource() } }
             do {
                 let res = try RustBridge.musicRevertTags(manifestPath: manifest.path)
                 await MainActor.run {

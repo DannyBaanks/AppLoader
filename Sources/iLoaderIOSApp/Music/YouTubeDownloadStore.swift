@@ -44,6 +44,13 @@ final class YouTubeDownloadStore: ObservableObject {
         return "AppLoader / Music"
     }
 
+    var filesAppURL: URL? {
+        let dir = resolveDownloadDirectory().url
+        var comps = URLComponents(url: dir, resolvingAgainstBaseURL: false)
+        comps?.scheme = "shareddocuments"
+        return comps?.url
+    }
+
     init(musicRootURL: URL) {
         let fm = FileManager.default
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

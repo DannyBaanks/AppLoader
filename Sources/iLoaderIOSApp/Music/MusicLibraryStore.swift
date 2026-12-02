@@ -18,6 +18,10 @@ public final class LibraryStore: ObservableObject {
     public let stateURL: URL
     public let metadataCacheDirURL: URL
 
+    private let customFolderBookmarkKey = "iLoaderYT.customDownloadFolderBookmark"
+    private let customFolderNameKey = "iLoaderYT.customDownloadFolderName"
+    public private(set) var customFolderURL: URL?
+
     private let supportedExtensions: Set<String> = ["m4a", "mp3", "flac", "wav", "aac", "aiff", "opus"]
     private let fm = FileManager.default
 
@@ -40,6 +44,9 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func fileURL(for track: Track) -> URL {
+        if track.rootFolderName == "__custom__", let custom = customFolderURL {
+            return custom.appendingPathComponent(track.relativePath)
+        }
         let base: URL
         if let folder = track.rootFolderName, !folder.isEmpty {
             base = documentsURL.appendingPathComponent(folder, isDirectory: true)
@@ -47,6 +54,43 @@ public final class LibraryStore: ObservableObject {
             base = musicRootURL
         }
         return base.appendingPathComponent(track.relativePath)
+    }
+
+    /// Ejecuta una operación de archivo manejando automáticamente el acceso security-scoped
+    /// cuando la pista vive en una carpeta personalizada elegida en Archivos.
+    public func withFileAccess<T>(for track: Track, _ body: (URL) throws -> T) rethrows -> T {
+        let url = fileURL(for: track)
+        let folder = (track.rootFolderName == "__custom__") ? customFolderURL : nil
+        let accessed = folder?.startAccessingSecurityScopedResource() ?? false
+        defer {
+            if accessed {
+                folder?.stopAccessingSecurityScopedResource()
+            }
+        }
+        return try body(url)
+    }
+
+    private func resolveCustomFolderBookmark() -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: customFolderBookmarkKey) else {
+            return nil
+        }
+        var stale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: data,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        ) else {
+            return nil
+        }
+        if stale {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            if let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                UserDefaults.standard.set(fresh, forKey: customFolderBookmarkKey)
+            }
+        }
+        return url
     }
 
     public func artworkURL(for track: Track) -> URL? {
@@ -99,6 +143,19 @@ public final class LibraryStore: ObservableObject {
             loadedTracks.append(contentsOf: discoveredEs)
         }
 
+        customFolderURL = resolveCustomFolderBookmark()
+        if let customURL = customFolderURL {
+            let stdCustom = customURL.standardizedFileURL.path
+            let stdDefault = musicRootURL.standardizedFileURL.path
+            let stdEs = spanishMusicRootURL.standardizedFileURL.path
+            if stdCustom != stdDefault && stdCustom != stdEs {
+                let accessed = customURL.startAccessingSecurityScopedResource()
+                defer { if accessed { customURL.stopAccessingSecurityScopedResource() } }
+                let discoveredCustom = scanUnindexedAudioFiles(in: customURL, folderName: "__custom__", excluding: knownKeys)
+                loadedTracks.append(contentsOf: discoveredCustom)
+            }
+        }
+
         loadedTracks.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
 
         let desktopIds = Set(loadedPlaylists.map { $0.id })
@@ -144,6 +201,7 @@ public final class LibraryStore: ObservableObject {
             var title = url.deletingPathExtension().lastPathComponent
             var artist = "Artista desconocido"
             var album = folderName == "Música" ? "Sincronizado" : "Importado"
+            var year: Int?
 
             for item in asset.commonMetadata {
                 guard let key = item.commonKey, let val = item.stringValue, !val.isEmpty else { continue }
@@ -151,11 +209,21 @@ public final class LibraryStore: ObservableObject {
                 case .commonKeyTitle: title = val
                 case .commonKeyArtist: artist = val
                 case .commonKeyAlbumName: album = val
+                case .commonKeyCreationDate:
+                    let prefix = String(val.prefix(4))
+                    if let y = Int(prefix), (1900...2100).contains(y) {
+                        year = y
+                    }
                 default: break
                 }
             }
 
             let keySeed = "\(folderName)::\(rel)"
+            #if canImport(UIKit)
+            if folderName == "__custom__" {
+                _ = ArtworkCache.shared.image(forArtworkURL: nil, audioURL: url)
+            }
+            #endif
             let digest = SHA256.hash(data: Data(keySeed.utf8)).map { String(format: "%02x", $0) }.joined()
             found.append(Track(
                 id: "local-\(digest.prefix(16))",
@@ -164,14 +232,14 @@ public final class LibraryStore: ObservableObject {
                 album: album,
                 trackNumber: nil,
                 genre: nil,
-                year: nil,
+                year: year,
                 durationMs: durationMs,
                 format: ext,
                 sizeBytes: Int64(size),
                 sha256: "",
                 relativePath: rel,
                 artworkRelativePath: nil,
-                sourceType: folderName == "Música" ? "afc_sync" : "files_app",
+                sourceType: folderName == "Música" ? "afc_sync" : (folderName == "__custom__" ? "custom_folder" : "files_app"),
                 rootFolderName: folderName
             ))
         }
@@ -274,8 +342,9 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func deleteTrackFromDevice(_ track: Track) {
-        let full = fileURL(for: track)
-        try? fm.removeItem(at: full)
+        withFileAccess(for: track) { full in
+            try? fm.removeItem(at: full)
+        }
         tracks.removeAll { $0.id == track.id }
         state.favoriteTrackIds.remove(track.id)
         savePersistedState()

@@ -41,16 +41,8 @@ struct iLoaderIOSApp: App {
 
 struct RootTabView: View {
     @EnvironmentObject private var vm: AppViewModel
-    @StateObject private var musicLibrary: LibraryStore
-    @StateObject private var musicAudio: AudioEngine
+    @StateObject private var musicLibrary = LibraryStore()
     @State private var selectedTab = 0
-    @State private var showNowPlaying = false
-
-    init() {
-        let store = LibraryStore()
-        _musicLibrary = StateObject(wrappedValue: store)
-        _musicAudio = StateObject(wrappedValue: AudioEngine(library: store))
-    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -67,7 +59,7 @@ struct RootTabView: View {
                     }
                     .tag(1)
 
-                MusicTabView(library: musicLibrary, audio: musicAudio)
+                MusicTabView(library: musicLibrary)
                     .tabItem {
                         Label("Música", systemImage: "music.note")
                     }
@@ -84,13 +76,6 @@ struct RootTabView: View {
                         Label("Ajustes", systemImage: "gearshape.fill")
                     }
                     .tag(4)
-            }
-
-            if !vm.isBusy, musicAudio.currentTrack != nil {
-                MiniPlayerBar(library: musicLibrary, audio: musicAudio) {
-                    showNowPlaying = true
-                }
-                .padding(.bottom, 52)
             }
 
             if vm.isBusy {
@@ -133,9 +118,6 @@ struct RootTabView: View {
                     )
                 }
             )
-        }
-        .sheet(isPresented: $showNowPlaying) {
-            NowPlayingView(library: musicLibrary, audio: musicAudio)
         }
         .sheet(item: $vm.twoFactorPrompt) { prompt in
             TwoFactorSheetView(prompt: prompt) {

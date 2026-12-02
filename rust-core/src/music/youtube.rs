@@ -215,11 +215,23 @@ fn yt_http_client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
         reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
+            .http1_only()
+            .timeout(Duration::from_secs(45))
             .user_agent(VISIONOS_UA)
             .build()
             .unwrap_or_default()
     })
+}
+
+fn fmt_reqwest_err(e: &reqwest::Error) -> String {
+    let mut msg = e.to_string();
+    let mut src = std::error::Error::source(e);
+    while let Some(cause) = src {
+        msg.push_str(" -> ");
+        msg.push_str(&cause.to_string());
+        src = cause.source();
+    }
+    msg
 }
 
 // ---------------------------------------------------------------------------
@@ -714,20 +726,7 @@ fn parse_clock_duration(text: &str) -> Option<f64> {
 // InnerTube: visitorData + player (VISIONOS) + search + public playlists
 // ---------------------------------------------------------------------------
 
-fn extract_visitor_data_from_html(html: &str) -> Option<String> {
-    let marker = "\"visitorData\":\"";
-    let start = html.find(marker)? + marker.len();
-    let tail = &html[start..];
-    let end = tail.find('"')?;
-    let val = &tail[..end];
-    if val.is_empty() {
-        None
-    } else {
-        Some(val.to_string())
-    }
-}
-
-async fn get_visitor_data(video_id: &str, force_refresh: bool) -> Result<String, String> {
+async fn get_visitor_data(_video_id: &str, force_refresh: bool) -> Result<String, String> {
     let state = YtSharedState::shared();
     if !force_refresh {
         let guard = state.visitor_data.lock().await;
@@ -738,20 +737,36 @@ async fn get_visitor_data(video_id: &str, force_refresh: bool) -> Result<String,
         }
     }
 
-    let url = format!("https://www.youtube.com/watch?v={video_id}");
+    let body = serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": WEB_CLIENT_VERSION,
+                "hl": "en",
+                "gl": "US"
+            }
+        }
+    });
     let resp = yt_http_client()
-        .get(&url)
+        .post("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
         .header("User-Agent", VISIONOS_UA)
-        .header("Accept-Language", "en-US,en;q=0.9")
+        .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Error conectando con YouTube: {e}"))?;
-    let html = resp
-        .text()
+        .map_err(|e| format!("Error obteniendo visitor_id de YouTube: {}", fmt_reqwest_err(&e)))?;
+    if !resp.status().is_success() {
+        return Err(format!("YouTube visitor_id devolvió HTTP {}", resp.status()));
+    }
+    let val: serde_json::Value = resp
+        .json()
         .await
-        .map_err(|e| format!("Error leyendo respuesta de YouTube: {e}"))?;
-    let vd = extract_visitor_data_from_html(&html)
-        .ok_or_else(|| "No se pudo obtener visitorData de YouTube".to_string())?;
+        .map_err(|e| format!("JSON inválido en visitor_id: {e}"))?;
+    let vd = val
+        .pointer("/responseContext/visitorData")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "YouTube visitor_id no incluyó visitorData".to_string())?
+        .to_string();
 
     let mut guard = state.visitor_data.lock().await;
     *guard = Some((vd.clone(), Instant::now()));
@@ -791,7 +806,7 @@ async fn innertube_player_visionos(
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Error llamando a InnerTube player: {e}"))?;
+        .map_err(|e| format!("Error llamando a InnerTube player: {}", fmt_reqwest_err(&e)))?;
 
     if !resp.status().is_success() {
         return Err(format!("InnerTube player devolvió HTTP {}", resp.status()));
@@ -959,7 +974,7 @@ pub async fn download_youtube_audio(
                         Err(e) => last_err = format!("Error leyendo chunk: {e}"),
                     },
                     Ok(resp) => last_err = format!("HTTP {} al descargar chunk", resp.status()),
-                    Err(e) => last_err = format!("Error de red en chunk: {e}"),
+                    Err(e) => last_err = format!("Error de red en chunk: {}", fmt_reqwest_err(&e)),
                 }
                 if attempt < 2 {
                     tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;

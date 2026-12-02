@@ -1824,13 +1824,12 @@ pub extern "C" fn iloader_sign_guest_bundle(
             }
 
             for bin in &binaries {
-                let ident = bin
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .map(|n| format!("{host_bid}.guest.{n}"))
-                    .unwrap_or_else(|| host_bid.clone());
+                // AMFI validates standalone JIT-less Mach-O/dylib signatures against installed
+                // provisioning profiles by matching TeamID.CodeDirectoryIdentifier against the
+                // profile's application-identifier. Non-wildcard free developer profiles only
+                // match the exact host bundle identifier (same as LiveContainer's ZSigner).
                 let cfg = MachOSigningConfig::new(
-                    &ident,
+                    &host_bid,
                     &team.team_id,
                     &empty_entitlements,
                     Some(&signer),

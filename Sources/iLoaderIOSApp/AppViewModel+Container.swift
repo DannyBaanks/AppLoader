@@ -590,7 +590,7 @@ extension AppViewModel {
         _ = try await Task.detached {
             try RustBridge.signMachoJITLess(
                 machoPath: targetDylib.path,
-                identifier: "\(hostBid).TestJITLess"
+                identifier: hostBid
             )
         }.value
         return targetDylib

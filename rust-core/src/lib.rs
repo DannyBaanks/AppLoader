@@ -2422,33 +2422,33 @@ mod tests {
     #[test]
     fn fast_refresh_selects_main_and_extension_app_ids() {
         let all = vec![
-            "com.google.ios.youtubemusic.P6WK54T96J".to_string(),
-            "com.google.ios.youtubemusic.P6WK54T96J.ShareExtension".to_string(),
-            "com.google.ios.youtubemusic.P6WK54T96J.Widget".to_string(),
-            "com.google.ios.youtubemusic2.P6WK54T96J".to_string(),
-            "XTL-P6WK54T96J.dev.isyco.iloaderios".to_string(),
-            "XTL-P6WK54T96J.dev.isyco.iloaderios.Widget".to_string(),
+            "com.google.ios.youtubemusic.TEAM123456".to_string(),
+            "com.google.ios.youtubemusic.TEAM123456.ShareExtension".to_string(),
+            "com.google.ios.youtubemusic.TEAM123456.Widget".to_string(),
+            "com.google.ios.youtubemusic2.TEAM123456".to_string(),
+            "XTL-TEAM123456.dev.isyco.iloaderios".to_string(),
+            "XTL-TEAM123456.dev.isyco.iloaderios.Widget".to_string(),
         ];
 
-        let ytm = select_app_ids_for_fast_refresh(&all, "com.google.ios.youtubemusic", "P6WK54T96J");
+        let ytm = select_app_ids_for_fast_refresh(&all, "com.google.ios.youtubemusic", "TEAM123456");
         assert_eq!(
             ytm,
             vec![
-                "com.google.ios.youtubemusic.P6WK54T96J",
-                "com.google.ios.youtubemusic.P6WK54T96J.ShareExtension",
-                "com.google.ios.youtubemusic.P6WK54T96J.Widget",
+                "com.google.ios.youtubemusic.TEAM123456",
+                "com.google.ios.youtubemusic.TEAM123456.ShareExtension",
+                "com.google.ios.youtubemusic.TEAM123456.Widget",
             ]
         );
 
-        let self_ids = select_app_ids_for_fast_refresh(&all, "dev.isyco.iloaderios", "P6WK54T96J");
+        let self_ids = select_app_ids_for_fast_refresh(&all, "dev.isyco.iloaderios", "TEAM123456");
         assert_eq!(
             self_ids,
             vec![
-                "XTL-P6WK54T96J.dev.isyco.iloaderios",
-                "XTL-P6WK54T96J.dev.isyco.iloaderios.Widget",
+                "XTL-TEAM123456.dev.isyco.iloaderios",
+                "XTL-TEAM123456.dev.isyco.iloaderios.Widget",
             ]
         );
 
-        assert!(select_app_ids_for_fast_refresh(&all, "com.other.missing", "P6WK54T96J").is_empty());
+        assert!(select_app_ids_for_fast_refresh(&all, "com.other.missing", "TEAM123456").is_empty());
     }
 }

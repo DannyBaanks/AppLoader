@@ -26,7 +26,7 @@ Este documento registra los componentes de terceros integrados en **AppLoader** 
 - **`apple-codesign-quick` (0.1.0, parche local en `rust-core/vendor/apple-codesign-quick`, licencia LGPL-2.1-or-later):** parcheado para omitir `CSSLOT_ENTITLEMENTS` (slot -5) y `CSSLOT_DER_ENTITLEMENTS` (slot -7) en binarios no ejecutables (`MH_DYLIB` / `MH_BUNDLE`), evitando el rechazo de AMFI/iOS `0xe8008029` (*"has entitlements but is not a main binary"*).
 - **`idevice`:** protocolo local con iOS sobre TCP (`lockdownd`, `heartbeat`, `afc`, `installation_proxy`, `misagent`).
 - **Ecosistema RustCrypto / Tokio / Zip / Plist:** licencias permisivas (MIT / Apache-2.0) registradas en `rust-core/Cargo.lock`.
-- **iLoader Music (`rust-core/src/music/` + `Sources/iLoaderIOSApp/Music/`):** motor Rust de normalización, consenso multi-proveedor (iTunes, Deezer, MusicBrainz), etiquetado (`lofty` / `image`, licencias MIT/Apache-2.0) y reproductor SwiftUI offline (`AVAudioEngine` gapless/crossfade) portados desde `iloader-music` (`ff81b00`, licencia MIT).
+- **iLoader Music (`rust-core/src/music/` + `Sources/iLoaderIOSApp/Music/`):** motor Rust de normalización, consenso multi-proveedor (iTunes, Deezer, MusicBrainz), etiquetado (`lofty` / `image`, licencias MIT/Apache-2.0) y túnel de descarga YouTube a `.m4a` con editor de metadatos para importar en ISyMusic PWA, portados desde `iloader-music` (`ff81b00`, licencia MIT).
 
 ## 3. Declaración de uso autorizado y DRM
 

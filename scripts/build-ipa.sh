@@ -25,7 +25,7 @@ else
     echo "==> Building AppLoader-NativeOnly (without LiveContainer) with xtool..."
 fi
 
-HOME="${HOME:-/home/danny}" \
+HOME="${HOME}" \
     ILOADER_IOS_BUILD=1 \
     APPLOADER_ENABLE_CONTAINER="$ENABLE_CONTAINER" \
     env -u XDG_CONFIG_HOME \

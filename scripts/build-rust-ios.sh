@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SDK_DEFAULT="/home/danny/.swiftpm/swift-sdks/darwin.artifactbundle/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"
+SDK_DEFAULT="${HOME}/.swiftpm/swift-sdks/darwin.artifactbundle/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk"
 SDKROOT="${SDKROOT:-$SDK_DEFAULT}"
 
 if [[ ! -d "$SDKROOT" ]]; then
@@ -13,9 +13,8 @@ fi
 CLANG_BIN="${CC_aarch64_apple_ios:-$(command -v clang)}"
 AR_BIN="${AR_aarch64_apple_ios:-$(command -v llvm-ar || command -v ar)}"
 
-export HOME="${HOME:-/home/danny}"
-export CARGO_HOME="${CARGO_HOME:-/home/danny/.cargo}"
-export RUSTUP_HOME="${RUSTUP_HOME:-/home/danny/.rustup}"
+export CARGO_HOME="${CARGO_HOME:-${HOME}/.cargo}"
+export RUSTUP_HOME="${RUSTUP_HOME:-${HOME}/.rustup}"
 export SDKROOT
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-16.0}"
 export CC_aarch64_apple_ios="$CLANG_BIN"

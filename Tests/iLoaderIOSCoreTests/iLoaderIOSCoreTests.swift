@@ -69,7 +69,7 @@ final class iLoaderIOSCoreTests: XCTestCase {
         let anisette = ErrorTranslator.humanize("HTTP 401 Unauthorized for https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning")
         XCTAssertTrue(anisette.contains("Anisette"))
 
-        let stripped = ErrorTranslator.humanize("Fallo raro\n├ /home/danny/.cargo/registry/src/isideload/foo.rs:12\nDetalle real")
+        let stripped = ErrorTranslator.humanize("Fallo raro\n├ /home/user/.cargo/registry/src/isideload/foo.rs:12\nDetalle real")
         XCTAssertFalse(stripped.contains(".cargo/registry"))
         XCTAssertTrue(stripped.contains("Detalle real"))
     }
@@ -84,7 +84,7 @@ final class iLoaderIOSCoreTests: XCTestCase {
             <key>AppIDName</key>
             <string>iLoaderIOS</string>
             <key>TeamIdentifier</key>
-            <array><string>P6WK54T96J</string></array>
+            <array><string>TEAM123456</string></array>
             <key>UUID</key>
             <string>11111111-2222-3333-4444-555555555555</string>
             <key>CreationDate</key>
@@ -99,7 +99,7 @@ final class iLoaderIOSCoreTests: XCTestCase {
 
         let info = try XCTUnwrap(ProvisioningParser.parse(data: data))
         XCTAssertEqual(info.appIDName, "iLoaderIOS")
-        XCTAssertEqual(info.teamIdentifier, "P6WK54T96J")
+        XCTAssertEqual(info.teamIdentifier, "TEAM123456")
         XCTAssertEqual(info.uuid, "11111111-2222-3333-4444-555555555555")
 
         let expected = try XCTUnwrap(ProvisioningParser.parseISO8601("2026-12-08T15:00:00Z"))
@@ -167,7 +167,7 @@ final class iLoaderIOSCoreTests: XCTestCase {
 
         let renewedProfile = ProvisioningProfileInfo(
             appIDName: "iLoaderIOS",
-            teamIdentifier: "P6WK54T96J",
+            teamIdentifier: "TEAM123456",
             creationDate: t0,
             expirationDate: newExpiry,
             uuid: "new-uuid"
@@ -179,7 +179,7 @@ final class iLoaderIOSCoreTests: XCTestCase {
 
         let staleProfile = ProvisioningProfileInfo(
             appIDName: "iLoaderIOS",
-            teamIdentifier: "P6WK54T96J",
+            teamIdentifier: "TEAM123456",
             creationDate: t0,
             expirationDate: oldExpiry,
             uuid: "old-uuid"

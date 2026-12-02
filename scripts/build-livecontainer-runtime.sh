@@ -15,7 +15,7 @@ HOST_DIR="$ROOT_DIR/Sources/ContainerHost"
 OUT_DIR="$ROOT_DIR/build/livecontainer"
 OBJ_DIR="$OUT_DIR/obj"
 
-SDK_BUNDLE="${XTOOL_SDK_BUNDLE:-/home/danny/.swiftpm/swift-sdks/darwin.artifactbundle}"
+SDK_BUNDLE="${XTOOL_SDK_BUNDLE:-${HOME}/.swiftpm/swift-sdks/darwin.artifactbundle}"
 SDK_ROOT="$(find -L "$SDK_BUNDLE/Developer/Platforms/iPhoneOS.platform/Developer/SDKs" -maxdepth 1 -name 'iPhoneOS[0-9]*.sdk' -type d | sort -V | tail -n 1)"
 SDK_VER="$(basename "$SDK_ROOT" | sed -E 's/iPhoneOS([0-9]+\.[0-9]+)\.sdk/\1/')"
 LD="$SDK_BUNDLE/toolset/bin/ld64.lld"

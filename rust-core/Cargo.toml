@@ -20,6 +20,12 @@ serde_json = "1"
 plist = "1.8"
 zip = { version = "8.3", default-features = false, features = ["deflate"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "query", "http2", "charset"] }
+lofty = "0.25"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp"] }
+base64 = "0.22"
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tracing = "0.1"
 rootcause = "0.12"
 

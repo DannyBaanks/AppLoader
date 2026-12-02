@@ -1,3 +1,5 @@
+pub mod music;
+
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     fs,
@@ -1970,6 +1972,157 @@ pub extern "C" fn iloader_active_certificate_status() -> *mut c_char {
             guard.sideloader = Some(sl);
         }
         out
+    })();
+    into_c_json(res)
+}
+
+// ---------------------------------------------------------------------------
+// FFI de iLoader Music (parser, consenso multi-proveedor, etiquetado lofty y reversión)
+// ---------------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_music_parse_name(
+    name: *const c_char,
+    path: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<music::NameParse, String> {
+        let name_str = cstr_to_string(name, "name")?;
+        let path_opt = if path.is_null() {
+            None
+        } else {
+            let p = cstr_to_string(path, "path")?;
+            if p.is_empty() { None } else { Some(p) }
+        };
+        Ok(music::parse_name(&name_str, path_opt.as_deref()))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_music_plan_tags(
+    requests_json: *const c_char,
+    settings_json: *const c_char,
+    cache_dir: *const c_char,
+    progress_cb: Option<ProgressCallback>,
+    progress_ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = SendPtr(progress_ctx);
+    let res = (|| -> Result<music::PlanResponse, String> {
+        let req_raw = cstr_to_string(requests_json, "requests_json")?;
+        let requests: Vec<music::enrich::PlanRequest> =
+            serde_json::from_str(&req_raw).map_err(|e| format!("requests_json inválido: {e}"))?;
+        let settings: music::enrich::TagSettings = if settings_json.is_null() {
+            music::enrich::TagSettings::default()
+        } else {
+            let s = cstr_to_string(settings_json, "settings_json")?;
+            if s.trim().is_empty() {
+                music::enrich::TagSettings::default()
+            } else {
+                serde_json::from_str(&s).map_err(|e| format!("settings_json inválido: {e}"))?
+            }
+        };
+        let cache_path: Option<PathBuf> = if cache_dir.is_null() {
+            None
+        } else {
+            let s = cstr_to_string(cache_dir, "cache_dir")?;
+            if s.trim().is_empty() { None } else { Some(PathBuf::from(s)) }
+        };
+
+        let rt = runtime()?;
+        let on_progress = |p: music::enrich::MetaProgress| {
+            let frac = if p.total == 0 {
+                1.0
+            } else {
+                (p.current as f32 / p.total as f32).clamp(0.0, 1.0)
+            };
+            let stage = format!("Analizando {}/{}: {}", p.current, p.total, p.file);
+            emit_progress(progress_cb, ctx, frac, &stage);
+        };
+        let resp = rt.block_on(music::plan_tags(
+            &requests,
+            &settings,
+            cache_path.as_deref(),
+            Some(&on_progress),
+        ));
+        Ok(resp)
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_music_apply_tags(
+    rows_json: *const c_char,
+    settings_json: *const c_char,
+    manifest_dir: *const c_char,
+    progress_cb: Option<ProgressCallback>,
+    progress_ctx: *mut c_void,
+) -> *mut c_char {
+    let ctx = SendPtr(progress_ctx);
+    let res = (|| -> Result<music::enrich::ApplyResult, String> {
+        let rows_raw = cstr_to_string(rows_json, "rows_json")?;
+        let rows: Vec<music::ApplyRow> =
+            serde_json::from_str(&rows_raw).map_err(|e| format!("rows_json inválido: {e}"))?;
+        let settings: music::enrich::TagSettings = if settings_json.is_null() {
+            music::enrich::TagSettings::default()
+        } else {
+            let s = cstr_to_string(settings_json, "settings_json")?;
+            if s.trim().is_empty() {
+                music::enrich::TagSettings::default()
+            } else {
+                serde_json::from_str(&s).map_err(|e| format!("settings_json inválido: {e}"))?
+            }
+        };
+        let manifest_dir_str = cstr_to_string(manifest_dir, "manifest_dir")?;
+        let manifest_path = PathBuf::from(&manifest_dir_str);
+
+        let rt = runtime()?;
+        let on_progress = |p: music::enrich::MetaProgress| {
+            let frac = if p.total == 0 {
+                1.0
+            } else {
+                (p.current as f32 / p.total as f32).clamp(0.0, 1.0)
+            };
+            let stage = format!("Etiquetando {}/{}: {}", p.current, p.total, p.file);
+            emit_progress(progress_cb, ctx, frac, &stage);
+        };
+        let result = rt.block_on(music::apply_tags(
+            rows,
+            &settings,
+            &manifest_path,
+            Some(&on_progress),
+        ));
+        Ok(result)
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_music_list_manifests(manifest_dir: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<Vec<music::ManifestSummary>, String> {
+        let dir = cstr_to_string(manifest_dir, "manifest_dir")?;
+        Ok(music::list_manifests(Path::new(&dir)))
+    })();
+    into_c_json(res)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_music_revert_tags(
+    manifest_path: *const c_char,
+    indices_json: *const c_char,
+) -> *mut c_char {
+    let res = (|| -> Result<music::RevertResult, String> {
+        let path_str = cstr_to_string(manifest_path, "manifest_path")?;
+        let indices: Option<Vec<usize>> = if indices_json.is_null() {
+            None
+        } else {
+            let s = cstr_to_string(indices_json, "indices_json")?;
+            if s.trim().is_empty() || s.trim() == "null" {
+                None
+            } else {
+                Some(serde_json::from_str(&s).map_err(|e| format!("indices_json inválido: {e}"))?)
+            }
+        };
+        music::revert_tags(Path::new(&path_str), indices.as_deref())
     })();
     into_c_json(res)
 }

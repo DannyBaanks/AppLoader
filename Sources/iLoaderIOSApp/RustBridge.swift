@@ -238,4 +238,84 @@ enum RustBridge {
     static func activeCertificateStatus() throws -> ActiveCertificateStatus {
         try ApiEnvelope<ActiveCertificateStatus>.decode(takeString(iloader_active_certificate_status()))
     }
+
+    // MARK: - iLoader Music (metadatos y etiquetado Rust)
+
+    static func musicParseName(name: String, path: String? = nil) throws -> MusicNameParse {
+        let json: String = name.withCString { nPtr in
+            if let path, !path.isEmpty {
+                return path.withCString { pPtr in
+                    takeString(iloader_music_parse_name(nPtr, pPtr))
+                }
+            } else {
+                return takeString(iloader_music_parse_name(nPtr, nil))
+            }
+        }
+        return try ApiEnvelope<MusicNameParse>.decode(json)
+    }
+
+    static func musicPlanTags(
+        requests: [MusicPlanRequest],
+        settings: MusicTagSettings,
+        cacheDir: String,
+        onProgress: @escaping (Float, String) -> Void
+    ) throws -> MusicPlanResponse {
+        let reqData = try JSONEncoder().encode(requests)
+        let setData = try JSONEncoder().encode(settings)
+        let reqStr = String(data: reqData, encoding: .utf8) ?? "[]"
+        let setStr = String(data: setData, encoding: .utf8) ?? "{}"
+        let box = ProgressBox(onProgress)
+        let ctx = Unmanaged.passUnretained(box).toOpaque()
+        let json = reqStr.withCString { rPtr in
+            setStr.withCString { sPtr in
+                cacheDir.withCString { cPtr in
+                    takeString(iloader_music_plan_tags(rPtr, sPtr, cPtr, cProgressTrampoline, ctx))
+                }
+            }
+        }
+        return try ApiEnvelope<MusicPlanResponse>.decode(json)
+    }
+
+    static func musicApplyTags(
+        rows: [MusicApplyRow],
+        settings: MusicTagSettings,
+        manifestDir: String,
+        onProgress: @escaping (Float, String) -> Void
+    ) throws -> MusicApplyResult {
+        let rowsData = try JSONEncoder().encode(rows)
+        let setData = try JSONEncoder().encode(settings)
+        let rowsStr = String(data: rowsData, encoding: .utf8) ?? "[]"
+        let setStr = String(data: setData, encoding: .utf8) ?? "{}"
+        let box = ProgressBox(onProgress)
+        let ctx = Unmanaged.passUnretained(box).toOpaque()
+        let json = rowsStr.withCString { rPtr in
+            setStr.withCString { sPtr in
+                manifestDir.withCString { mPtr in
+                    takeString(iloader_music_apply_tags(rPtr, sPtr, mPtr, cProgressTrampoline, ctx))
+                }
+            }
+        }
+        return try ApiEnvelope<MusicApplyResult>.decode(json)
+    }
+
+    static func musicListManifests(manifestDir: String) throws -> [MusicManifestSummary] {
+        let json = manifestDir.withCString { takeString(iloader_music_list_manifests($0)) }
+        return try ApiEnvelope<[MusicManifestSummary]>.decode(json)
+    }
+
+    static func musicRevertTags(manifestPath: String, indices: [Int]? = nil) throws -> MusicRevertResult {
+        let idxStr: String
+        if let indices {
+            let d = try JSONEncoder().encode(indices)
+            idxStr = String(data: d, encoding: .utf8) ?? "null"
+        } else {
+            idxStr = "null"
+        }
+        let json = manifestPath.withCString { pPtr in
+            idxStr.withCString { iPtr in
+                takeString(iloader_music_revert_tags(pPtr, iPtr))
+            }
+        }
+        return try ApiEnvelope<MusicRevertResult>.decode(json)
+    }
 }

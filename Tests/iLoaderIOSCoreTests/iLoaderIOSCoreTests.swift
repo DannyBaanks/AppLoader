@@ -378,4 +378,50 @@ final class iLoaderIOSCoreTests: XCTestCase {
         let s2 = try store.removeContainerApp(bundleFolderName: "dev.isyco.guestdemo.app")
         XCTAssertTrue(s2.containerApps.isEmpty)
     }
+
+    func testMusicModelsAndMetadataDTORoundTrip() throws {
+        let track = Track(
+            id: "local-1234",
+            title: "Fly Chill",
+            artist: "Cráneo",
+            album: "Música",
+            durationMs: 185_000,
+            format: "m4a",
+            sizeBytes: 4_200_000,
+            relativePath: "Cráneo - Fly Chill.m4a",
+            rootFolderName: "Música"
+        )
+        XCTAssertEqual(track.formattedDuration, "3:05")
+        XCTAssertEqual(track.displayArtist, "Cráneo")
+
+        let state = PlayerPersistedState.default
+        let stateData = try JSONEncoder().encode(state)
+        let decodedState = try JSONDecoder().decode(PlayerPersistedState.self, from: stateData)
+        XCTAssertEqual(decodedState, state)
+        XCTAssertEqual(RepeatMode.off.next, .all)
+        XCTAssertEqual(RepeatMode.all.next, .one)
+        XCTAssertEqual(RepeatMode.one.next, .off)
+
+        let rustJson = """
+        {
+          "ok": true,
+          "data": {
+            "rows": [],
+            "summary": "1 archivos · 1 listos · 0 a revisar",
+            "total": 1,
+            "ready": 1,
+            "review": 0,
+            "unmatched": 0,
+            "coverChoice": 0,
+            "providersUsed": ["itunes", "deezer"],
+            "online": true
+          }
+        }
+        """
+        let plan = try ApiEnvelope<MusicPlanResponse>.decode(rustJson)
+        XCTAssertEqual(plan.total, 1)
+        XCTAssertEqual(plan.ready, 1)
+        XCTAssertEqual(plan.providersUsed, ["itunes", "deezer"])
+        XCTAssertTrue(plan.online)
+    }
 }

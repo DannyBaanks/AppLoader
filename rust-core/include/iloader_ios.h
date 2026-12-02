@@ -95,6 +95,31 @@ char *iloader_sign_macho_jitless(
 
 char *iloader_active_certificate_status(void);
 
+// Motor de metadatos y etiquetado musical (iLoader Music)
+char *iloader_music_parse_name(
+    const char *name,
+    const char *path
+);
+char *iloader_music_plan_tags(
+    const char *requests_json,
+    const char *settings_json,
+    const char *cache_dir,
+    iloader_progress_callback_t progress_cb,
+    void *progress_ctx
+);
+char *iloader_music_apply_tags(
+    const char *rows_json,
+    const char *settings_json,
+    const char *manifest_dir,
+    iloader_progress_callback_t progress_cb,
+    void *progress_ctx
+);
+char *iloader_music_list_manifests(const char *manifest_dir);
+char *iloader_music_revert_tags(
+    const char *manifest_path,
+    const char *indices_json
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -43,6 +43,7 @@
 	<string>AppLoader se conecta al túnel local de tu iPhone (LocalDevVPN / StosVPN) para instalar y refrescar aplicaciones firmadas sin PC.</string>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>audio</string>
 		<string>fetch</string>
 		<string>processing</string>
 	</array>

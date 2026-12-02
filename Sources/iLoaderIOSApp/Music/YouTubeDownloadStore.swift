@@ -27,16 +27,28 @@ final class YouTubeDownloadStore: ObservableObject {
     @Published var statusBanner: String?
     @Published var errorMessage: String?
     @Published var recentDownloadedURLs: [URL] = []
+    @Published var customFolderName: String?
 
     let oauthConfigDir: URL
+    private let defaultMusicRootURL: URL
     private let downloadedIndexURL: URL
     private let tempWorkDir: URL
+    private let folderBookmarkKey = "iLoaderYT.customDownloadFolderBookmark"
+    private let folderNameKey = "iLoaderYT.customDownloadFolderName"
     private var cancelRequested = false
+
+    var activeDownloadFolderLabel: String {
+        if let name = customFolderName, !name.isEmpty {
+            return name
+        }
+        return "AppLoader / Music"
+    }
 
     init(musicRootURL: URL) {
         let fm = FileManager.default
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        self.defaultMusicRootURL = musicRootURL
         self.oauthConfigDir = appSupport.appendingPathComponent("iLoaderIOS/music_oauth", isDirectory: true)
         self.downloadedIndexURL = musicRootURL.appendingPathComponent(".yt_downloaded_ids.json")
         self.tempWorkDir = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -45,8 +57,61 @@ final class YouTubeDownloadStore: ObservableObject {
         try? fm.createDirectory(at: oauthConfigDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: tempWorkDir, withIntermediateDirectories: true)
 
+        self.customFolderName = UserDefaults.standard.string(forKey: folderNameKey)
         loadDownloadedIndex()
         refreshOAuthStatus()
+    }
+
+    // MARK: - Carpeta destino de descarga (iOS Files security-scoped bookmark)
+
+    func setCustomDownloadFolder(url: URL) {
+        errorMessage = nil
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let bookmark = try url.bookmarkData(
+                options: [],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+            let displayName = url.lastPathComponent.isEmpty ? "Carpeta elegida" : url.lastPathComponent
+            UserDefaults.standard.set(bookmark, forKey: folderBookmarkKey)
+            UserDefaults.standard.set(displayName, forKey: folderNameKey)
+            customFolderName = displayName
+            statusBanner = "Carpeta de descarga: \(displayName)"
+        } catch {
+            errorMessage = "No se pudo guardar la carpeta elegida: \(error.localizedDescription)"
+        }
+    }
+
+    func resetDownloadFolder() {
+        UserDefaults.standard.removeObject(forKey: folderBookmarkKey)
+        UserDefaults.standard.removeObject(forKey: folderNameKey)
+        customFolderName = nil
+        statusBanner = "Carpeta restablecida a Archivos → AppLoader → Music"
+    }
+
+    private func resolveDownloadDirectory() -> (url: URL, isSecurityScoped: Bool) {
+        guard let data = UserDefaults.standard.data(forKey: folderBookmarkKey) else {
+            return (defaultMusicRootURL, false)
+        }
+        var stale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: data,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        ) else {
+            return (defaultMusicRootURL, false)
+        }
+        if stale {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            if let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                UserDefaults.standard.set(fresh, forKey: folderBookmarkKey)
+            }
+        }
+        return (url, true)
     }
 
     // MARK: - Persistencia de IDs ya descargados
@@ -320,15 +385,26 @@ final class YouTubeDownloadStore: ObservableObject {
         completedCount = 0
         totalBatchCount = entries.count
 
-        let musicDir = library.musicRootURL
+        let resolvedDest = resolveDownloadDirectory()
+        let destFolderURL = resolvedDest.url
+        let destIsScoped = resolvedDest.isSecurityScoped
+        let destFolderLabel = activeDownloadFolderLabel
         let cacheDir = library.metadataCacheDirURL.path
-        let manifestDir = musicDir.appendingPathComponent(".meta_manifests", isDirectory: true).path
+        let manifestDir = library.musicRootURL.appendingPathComponent(".meta_manifests", isDirectory: true).path
         let enrichEnabled = autoEnrichTags
         let workDir = tempWorkDir
 
         Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
-            try? fm.createDirectory(at: musicDir, withIntermediateDirectories: true)
+            let scopedAccess = destIsScoped ? destFolderURL.startAccessingSecurityScopedResource() : false
+            defer {
+                if scopedAccess {
+                    destFolderURL.stopAccessingSecurityScopedResource()
+                }
+            }
+            if !destIsScoped {
+                try? fm.createDirectory(at: destFolderURL, withIntermediateDirectories: true)
+            }
             try? fm.createDirectory(at: workDir, withIntermediateDirectories: true)
 
             var savedURLs: [URL] = []
@@ -346,7 +422,7 @@ final class YouTubeDownloadStore: ObservableObject {
                 }
 
                 let rawURL = workDir.appendingPathComponent("\(entry.id).dash.m4a")
-                let finalURL = Self.uniqueDestinationURL(in: musicDir, baseName: entry.cleanName, ext: "m4a")
+                let finalURL = Self.uniqueDestinationURL(in: destFolderURL, baseName: entry.cleanName, ext: "m4a")
 
                 do {
                     // 1. Descarga directa por chunks 1 MiB desde InnerTube VISIONOS (Rust puro)
@@ -441,7 +517,7 @@ final class YouTubeDownloadStore: ObservableObject {
 
                 if !savedURLs.isEmpty {
                     let plural = savedURLs.count == 1 ? "pista guardada" : "pistas guardadas"
-                    self.statusBanner = "✅ \(savedURLs.count) \(plural) en Archivos → AppLoader → Music (listas para ISyMusic)."
+                    self.statusBanner = "✅ \(savedURLs.count) \(plural) en \(destFolderLabel) (listas para ISyMusic)."
                 }
                 if !failures.isEmpty {
                     self.errorMessage = "\(failures.count) pista(s) fallaron: \(failures.first ?? "")"

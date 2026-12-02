@@ -9,74 +9,84 @@ struct YouTubeDownloadView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var showClientImporter = false
+    @State private var showFolderPicker = false
     @State private var showManualOAuthSheet = false
     @State private var manualClientId = ""
     @State private var manualClientSecret = ""
-    @State private var showOAuthSection = false
+    @State private var showOAuthAdvanced = false
     @State private var showShareSheet = false
 
     private let isyMusicURL = URL(string: "https://dannybaanks.github.io/ISyMusic/")!
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                isyMusicBanner
-                searchAndLinkCard
-                oauthAccountCard
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    searchAndLinkCard
+                    destinationFolderCard
+                        .fileImporter(
+                            isPresented: $showFolderPicker,
+                            allowedContentTypes: [.folder],
+                            allowsMultipleSelection: false
+                        ) { result in
+                            if case .success(let urls) = result, let url = urls.first {
+                                store.setCustomDownloadFolder(url: url)
+                            }
+                        }
+                    oauthAccountCard
 
-                if store.isDownloading {
-                    downloadProgressCard
-                }
-
-                if let banner = store.statusBanner {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(ISyTheme.neonGreen)
-                        Text(banner)
-                            .font(.caption)
-                            .foregroundStyle(ISyTheme.textPrimary)
-                        Spacer()
+                    if store.isDownloading {
+                        downloadProgressCard
                     }
-                    .padding(10)
-                    .background(ISyTheme.neonGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                }
 
-                if let err = store.errorMessage {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(ISyTheme.danger)
-                        Text(err)
-                            .font(.caption)
-                            .foregroundStyle(ISyTheme.textPrimary)
-                        Spacer()
+                    if let banner = store.statusBanner {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(ISyTheme.neonGreen)
+                            Text(banner)
+                                .font(.caption)
+                                .foregroundStyle(ISyTheme.textPrimary)
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(ISyTheme.neonGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
                     }
-                    .padding(10)
-                    .background(ISyTheme.danger.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                }
 
-                if !store.recentDownloadedURLs.isEmpty && !store.isDownloading {
-                    recentExportsBar
-                }
-
-                if store.isLoadingList {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .tint(ISyTheme.neonGreen)
-                        Text("Consultando YouTube…")
-                            .font(.subheadline)
-                            .foregroundStyle(ISyTheme.textSecondary)
+                    if let err = store.errorMessage {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(ISyTheme.danger)
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(ISyTheme.textPrimary)
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(ISyTheme.danger.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                } else if let info = store.playlistInfo {
-                    resultsSection(info: info)
-                } else {
-                    emptyTipsCard
+
+                    if store.isLoadingList {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(ISyTheme.neonGreen)
+                            Text("Consultando YouTube…")
+                                .font(.subheadline)
+                                .foregroundStyle(ISyTheme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                    } else if let info = store.playlistInfo {
+                        resultsSection(info: info)
+                    } else {
+                        emptyTipsCard
+                    }
                 }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 110)
+
+            bottomISyMusicImportBar
         }
         .background(ISyTheme.background)
         .fileImporter(
@@ -105,45 +115,46 @@ struct YouTubeDownloadView: View {
         }
     }
 
-    // MARK: - Banner ISyMusic
+    // MARK: - Selector de carpeta destino
 
-    private var isyMusicBanner: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [ISyTheme.electricPurple, ISyTheme.neonGreen],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 40, height: 40)
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.black)
-            }
+    private var destinationFolderCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "folder.fill")
+                .font(.title3)
+                .foregroundStyle(ISyTheme.neonGreen)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Túnel YouTube → iPhone")
+                Text("Carpeta de descarga")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(ISyTheme.textSecondary)
+                Text(store.activeDownloadFolderLabel)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(ISyTheme.textPrimary)
-                Text("Guarda .m4a etiquetados en Archivos → AppLoader → Music para ISyMusic")
-                    .font(.caption2)
-                    .foregroundStyle(ISyTheme.textSecondary)
+                    .lineLimit(1)
             }
 
             Spacer()
 
+            if store.customFolderName != nil {
+                Button {
+                    store.resetDownloadFolder()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward.circle")
+                        .font(.title3)
+                        .foregroundStyle(ISyTheme.textSecondary)
+                }
+                .accessibilityLabel("Restablecer carpeta")
+            }
+
             Button {
-                openURL(isyMusicURL)
+                showFolderPicker = true
             } label: {
-                Label("ISyMusic", systemImage: "arrow.up.right.square")
+                Label("Elegir carpeta", systemImage: "folder.badge.plus")
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(ISyTheme.electricPurple, in: Capsule())
-                    .foregroundStyle(.white)
+                    .background(ISyTheme.surfaceElevated, in: Capsule())
+                    .foregroundStyle(ISyTheme.neonGreen)
             }
         }
         .padding(12)
@@ -152,6 +163,63 @@ struct YouTubeDownloadView: View {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(ISyTheme.border, lineWidth: 1)
         )
+    }
+
+    // MARK: - Botón directo inferior para importar al PWA de ISyMusic
+
+    private var bottomISyMusicImportBar: some View {
+        VStack(spacing: 6) {
+            Divider().overlay(ISyTheme.border)
+            HStack(spacing: 10) {
+                Button {
+                    openURL(isyMusicURL)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "music.note.house.fill")
+                            .font(.subheadline)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Importar al PWA de ISyMusic")
+                                .font(.subheadline.weight(.bold))
+                            Text("Carpeta: \(store.activeDownloadFolderLabel)")
+                                .font(.caption2)
+                                .opacity(0.85)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.right.circle.fill")
+                            .font(.title3)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        LinearGradient(
+                            colors: [ISyTheme.electricPurple, ISyTheme.neonGreen.opacity(0.85)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 14)
+                    )
+                    .foregroundStyle(.white)
+                }
+
+                if !store.recentDownloadedURLs.isEmpty {
+                    Button {
+                        showShareSheet = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.headline)
+                            .frame(width: 46, height: 46)
+                            .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 14))
+                            .foregroundStyle(ISyTheme.neonGreen)
+                    }
+                    .accessibilityLabel("Compartir pistas descargadas")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
+        }
+        .background(ISyTheme.background)
     }
 
     // MARK: - Barra de búsqueda / URL directa
@@ -234,34 +302,57 @@ struct YouTubeDownloadView: View {
         )
     }
 
-    // MARK: - Cuenta YouTube (OAuth2 PKCE)
+    // MARK: - Cuenta YouTube (OAuth2 PKCE vía ISyCo Drive Mirror)
 
     private var oauthAccountCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showOAuthSection.toggle()
-                }
-            } label: {
-                HStack {
-                    Image(systemName: store.oauthStatus.connected ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
-                        .foregroundStyle(store.oauthStatus.connected ? ISyTheme.neonGreen : ISyTheme.electricPurple)
-                    Text("Cuenta YouTube (Me gusta LM / Playlists)")
+            HStack {
+                Image(systemName: store.oauthStatus.connected ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                    .foregroundStyle(store.oauthStatus.connected ? ISyTheme.neonGreen : ISyTheme.electricPurple)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Cuenta YouTube (OAuth ISyCo)")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ISyTheme.textPrimary)
-                    Spacer()
-                    Text(store.oauthStatus.connected ? "Conectada" : (store.oauthStatus.hasConfig ? "Lista" : "Opcional"))
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            (store.oauthStatus.connected ? ISyTheme.neonGreen : ISyTheme.surfaceElevated).opacity(0.2),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(store.oauthStatus.connected ? ISyTheme.neonGreen : ISyTheme.textSecondary)
-                    Image(systemName: showOAuthSection || store.oauthStatus.connected ? "chevron.up" : "chevron.down")
-                        .font(.caption)
+                    Text(store.oauthStatus.connected ? "Tus Me gusta (LM) y playlists listos" : "Conecta tu Google para cargar Me gusta (LM) y playlists")
+                        .font(.caption2)
                         .foregroundStyle(ISyTheme.textSecondary)
+                }
+                Spacer()
+
+                if store.oauthStatus.connected {
+                    Button(role: .destructive) {
+                        store.disconnectOAuth()
+                    } label: {
+                        Text("Salir")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(ISyTheme.danger.opacity(0.16), in: Capsule())
+                            .foregroundStyle(ISyTheme.danger)
+                    }
+                } else if store.oauthStatus.hasConfig {
+                    Button {
+                        store.beginOAuthLogin()
+                    } label: {
+                        Label(store.isLoggingIn ? "Esperando…" : "Conectar", systemImage: "safari")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(ISyTheme.neonGreen, in: Capsule())
+                            .foregroundStyle(.black)
+                    }
+                    .disabled(store.isLoggingIn)
+                } else {
+                    Button {
+                        showClientImporter = true
+                    } label: {
+                        Label("Importar JSON", systemImage: "doc.badge.plus")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(ISyTheme.surfaceElevated, in: Capsule())
+                            .foregroundStyle(ISyTheme.textPrimary)
+                    }
                 }
             }
 
@@ -283,59 +374,38 @@ struct YouTubeDownloadView: View {
                 }
             }
 
-            if showOAuthSection {
-                Divider().overlay(ISyTheme.border)
-                HStack(spacing: 8) {
-                    Button {
-                        showClientImporter = true
-                    } label: {
-                        Label("Importar client_secret.json", systemImage: "doc.badge.plus")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
-                            .foregroundStyle(ISyTheme.textPrimary)
-                    }
-
-                    Button {
-                        showManualOAuthSheet = true
-                    } label: {
-                        Text("ID/Secret")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
-                            .foregroundStyle(ISyTheme.textSecondary)
-                    }
-
-                    Spacer()
-
-                    if store.oauthStatus.connected {
-                        Button(role: .destructive) {
-                            store.disconnectOAuth()
-                        } label: {
-                            Text("Desconectar")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(ISyTheme.danger)
-                        }
-                    } else if store.oauthStatus.hasConfig {
+            if !store.oauthStatus.hasConfig {
+                Button {
+                    showOAuthAdvanced.toggle()
+                } label: {
+                    Text(showOAuthAdvanced ? "Ocultar opciones manuales" : "O configurar Client ID manual…")
+                        .font(.caption2)
+                        .foregroundStyle(ISyTheme.textSecondary)
+                }
+                if showOAuthAdvanced {
+                    HStack(spacing: 8) {
                         Button {
-                            store.beginOAuthLogin()
+                            showClientImporter = true
                         } label: {
-                            Label(store.isLoggingIn ? "Esperando…" : "Conectar Google", systemImage: "safari")
-                                .font(.caption.weight(.bold))
+                            Label("client_secret.json", systemImage: "doc.badge.plus")
+                                .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(ISyTheme.neonGreen, in: RoundedRectangle(cornerRadius: 8))
-                                .foregroundStyle(.black)
+                                .padding(.vertical, 6)
+                                .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(ISyTheme.textPrimary)
                         }
-                        .disabled(store.isLoggingIn)
+                        Button {
+                            showManualOAuthSheet = true
+                        } label: {
+                            Text("ID / Secret")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(ISyTheme.textSecondary)
+                        }
                     }
                 }
-
-                Text("Usa el mismo client_secret_*.json con redirect http://127.0.0.1:42813 que en iLoader desktop.")
-                    .font(.caption2)
-                    .foregroundStyle(ISyTheme.textSecondary)
             }
         }
         .padding(12)
@@ -405,32 +475,6 @@ struct YouTubeDownloadView: View {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(ISyTheme.neonGreen.opacity(0.45), lineWidth: 1)
         )
-    }
-
-    private var recentExportsBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                openURL(isyMusicURL)
-            } label: {
-                Label("Importar en ISyMusic", systemImage: "music.note.house.fill")
-                    .font(.caption.weight(.bold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(ISyTheme.electricPurple, in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(.white)
-            }
-
-            Button {
-                showShareSheet = true
-            } label: {
-                Label("Compartir (\(store.recentDownloadedURLs.count))", systemImage: "square.and.arrow.up")
-                    .font(.caption.weight(.bold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(ISyTheme.textPrimary)
-            }
-        }
     }
 
     // MARK: - Resultados y lista de pistas

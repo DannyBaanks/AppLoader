@@ -1446,11 +1446,28 @@ fn oauth_config_path(config_dir: &Path) -> PathBuf {
     config_dir.join("music_oauth.json")
 }
 
+fn embedded_default_oauth() -> Option<(String, String)> {
+    let cid = option_env!("ILOADER_DEFAULT_YT_CLIENT_ID")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let csec = option_env!("ILOADER_DEFAULT_YT_CLIENT_SECRET")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    Some((cid.to_string(), csec.to_string()))
+}
+
 fn oauth_load_config(config_dir: &Path) -> YtOAuthConfig {
-    std::fs::read_to_string(oauth_config_path(config_dir))
+    let mut cfg = std::fs::read_to_string(oauth_config_path(config_dir))
         .ok()
         .and_then(|s| serde_json::from_str::<YtOAuthConfig>(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if !cfg.has_credentials() {
+        if let Some((cid, csec)) = embedded_default_oauth() {
+            cfg.client_id = cid;
+            cfg.client_secret = csec;
+        }
+    }
+    cfg
 }
 
 fn oauth_store_config(config_dir: &Path, config: &YtOAuthConfig) -> Result<(), String> {

@@ -23,6 +23,7 @@ Este documento registra los componentes de terceros integrados en **AppLoader** 
 ## 2. Motor de firma y comunicación iOS (`rust-core/`)
 
 - **`isideload` (0.5.x):** autenticación Apple ID / GSA, Anisette v3, certificados, perfiles `.mobileprovision` y firmado Mach-O (`apple-codesign-quick`). Ver `rust-core/Cargo.toml` y `rust-core/Cargo.lock` para versiones exactas.
+- **`apple-codesign-quick` (0.1.0, parche local en `rust-core/vendor/apple-codesign-quick`, licencia LGPL-2.1-or-later):** parcheado para omitir `CSSLOT_ENTITLEMENTS` (slot -5) y `CSSLOT_DER_ENTITLEMENTS` (slot -7) en binarios no ejecutables (`MH_DYLIB` / `MH_BUNDLE`), evitando el rechazo de AMFI/iOS `0xe8008029` (*"has entitlements but is not a main binary"*).
 - **`idevice`:** protocolo local con iOS sobre TCP (`lockdownd`, `heartbeat`, `afc`, `installation_proxy`, `misagent`).
 - **Ecosistema RustCrypto / Tokio / Zip / Plist:** licencias permisivas (MIT / Apache-2.0) registradas en `rust-core/Cargo.lock`.
 

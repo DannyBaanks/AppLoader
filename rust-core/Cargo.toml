@@ -22,3 +22,6 @@ zip = { version = "8.3", default-features = false, features = ["deflate"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std"] }
 tracing = "0.1"
 rootcause = "0.12"
+
+[patch.crates-io]
+apple-codesign-quick = { path = "vendor/apple-codesign-quick" }

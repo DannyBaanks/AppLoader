@@ -4,6 +4,7 @@ import iLoaderIOSCore
 
 struct SettingsTabView: View {
     @EnvironmentObject private var vm: AppViewModel
+    @ObservedObject private var companion = CompanionLoopbackServer.shared
     @State private var showPairingPicker = false
     @State private var showConsentSheet = false
 
@@ -198,6 +199,61 @@ struct SettingsTabView: View {
                         LabeledContent("Modelo", value: dev.productType)
                         LabeledContent("iOS", value: dev.iosVersion)
                     }
+                }
+
+                Section {
+                    Toggle(
+                        "Activar servidor loopback (127.0.0.1:\(CompanionTunnelConstants.defaultPort))",
+                        isOn: Binding(
+                            get: { companion.isRunning },
+                            set: { enabled in
+                                if enabled { companion.start() } else { companion.stop() }
+                            }
+                        )
+                    )
+
+                    LabeledContent("Estado", value: companion.lastStatusNote)
+                        .font(.caption)
+
+                    if let code = companion.pairCode {
+                        LabeledContent("Código de emparejamiento", value: code)
+                            .font(.body.monospaced().weight(.semibold))
+                    }
+
+                    if let origin = companion.pairedOrigin {
+                        LabeledContent("Origen emparejado", value: origin)
+                            .font(.caption)
+                    }
+
+                    LabeledContent("Aceptadas / Rechazadas", value: "\(companion.acceptedCount) / \(companion.rejectedCount)")
+                        .font(.caption)
+
+                    if let lastRej = companion.lastRejectCode {
+                        LabeledContent("Último rechazo", value: lastRej)
+                            .font(.caption)
+                            .foregroundStyle(ALColor.attention)
+                    }
+
+                    Button {
+                        companion.generatePairCode()
+                    } label: {
+                        Label("Generar código efímero (5 min)", systemImage: "key.viewfinder")
+                            .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
+                    }
+                    .buttonStyle(.bordered)
+
+                    if companion.pairedOrigin != nil || companion.pairCode != nil {
+                        Button(role: .destructive) {
+                            companion.revokeSession()
+                        } label: {
+                            Label("Revocar sesión Companion", systemImage: "xmark.shield")
+                                .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
+                        }
+                    }
+                } header: {
+                    Text("Túnel Companion M0b (ISyMusic)")
+                } footer: {
+                    Text("Apagado por defecto. Escucha únicamente en 127.0.0.1 (nunca en LAN) y responde solo a pings sintéticos con origen emparejado y token efímero. No expone credenciales ni biblioteca.")
                 }
 
                 Section("Acerca de y licencias") {

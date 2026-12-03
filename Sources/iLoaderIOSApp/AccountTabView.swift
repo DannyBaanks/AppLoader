@@ -6,8 +6,8 @@ struct AccountTabView: View {
     @State private var email: String = ""
     @State private var password: String = ""
     @State private var saveToKeychain: Bool = true
-    @State private var certPendingRevoke: DeveloperCertificate?
-    @State private var appIdPendingDelete: AppIdEntry?
+    @State private var certPendingRevoke: CertInfo?
+    @State private var appIdPendingDelete: AppIdItem?
     @State private var confirmResetAnisette = false
 
     var body: some View {

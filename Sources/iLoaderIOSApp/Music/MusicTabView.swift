@@ -140,9 +140,9 @@ struct MusicTabView: View {
                 } label: {
                     Label("Archivos", systemImage: "folder.fill")
                         .font(.caption.weight(.bold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(ISyTheme.electricPurple, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, ALSpacing.md)
+                        .frame(minHeight: ALSpacing.touchMin)
+                        .background(ISyTheme.electricPurple, in: ALShape.control)
                         .foregroundStyle(.white)
                 }
 
@@ -157,7 +157,7 @@ struct MusicTabView: View {
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.subheadline.weight(.bold))
-                        .frame(width: 36, height: 34)
+                        .frame(minWidth: ALSpacing.touchMin, minHeight: ALSpacing.touchMin)
                         .background(ISyTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 10))
                         .foregroundStyle(ISyTheme.neonGreen)
                 }

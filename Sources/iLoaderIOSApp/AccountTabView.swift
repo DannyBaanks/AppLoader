@@ -6,6 +6,9 @@ struct AccountTabView: View {
     @State private var email: String = ""
     @State private var password: String = ""
     @State private var saveToKeychain: Bool = true
+    @State private var certPendingRevoke: DeveloperCertificate?
+    @State private var appIdPendingDelete: AppIdEntry?
+    @State private var confirmResetAnisette = false
 
     var body: some View {
         NavigationStack {
@@ -39,19 +42,19 @@ struct AccountTabView: View {
                         } else {
                             ForEach(vm.certificates) { cert in
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                                         Text(cert.name.isEmpty ? "iOS Development" : cert.name)
                                             .font(.subheadline.weight(.semibold))
                                         Text("\(cert.machineName) · \(cert.serialNumber)")
                                             .font(.caption)
-                                            .foregroundColor(.secondary)
+                                            .foregroundStyle(ALColor.textSecondary)
                                     }
                                     Spacer()
                                     Button("Revocar", role: .destructive) {
-                                        vm.revokeCertificate(cert)
+                                        certPendingRevoke = cert
                                     }
                                     .buttonStyle(.bordered)
-                                    .controlSize(.small)
+                                    .frame(minHeight: ALSpacing.touchMin)
                                 }
                             }
                         }
@@ -65,20 +68,23 @@ struct AccountTabView: View {
                             )
                             ForEach(payload.appIds) { item in
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                                         Text(item.name)
                                             .font(.subheadline.weight(.semibold))
                                         Text(item.identifier)
                                             .font(.caption)
-                                            .foregroundColor(.secondary)
+                                            .foregroundStyle(ALColor.textSecondary)
                                     }
                                     Spacer()
                                     Button(role: .destructive) {
-                                        vm.deleteAppId(item)
+                                        appIdPendingDelete = item
                                     } label: {
                                         Image(systemName: "trash")
+                                            .frame(minWidth: ALSpacing.touchMin, minHeight: ALSpacing.touchMin)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.borderless)
+                                    .accessibilityLabel("Eliminar App ID \(item.name)")
                                 }
                             }
                         } else {
@@ -145,7 +151,7 @@ struct AccountTabView: View {
 
                 Section("Mantenimiento") {
                     Button(role: .destructive) {
-                        vm.resetAnisette()
+                        confirmResetAnisette = true
                     } label: {
                         Label("Reiniciar datos de Anisette", systemImage: "arrow.counterclockwise")
                     }
@@ -153,6 +159,54 @@ struct AccountTabView: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Cuenta Apple")
+            .confirmationDialog(
+                "¿Revocar certificado?",
+                isPresented: Binding(
+                    get: { certPendingRevoke != nil },
+                    set: { if !$0 { certPendingRevoke = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let cert = certPendingRevoke {
+                    Button("Revocar certificado", role: .destructive) {
+                        vm.revokeCertificate(cert)
+                        certPendingRevoke = nil
+                    }
+                }
+                Button("Cancelar", role: .cancel) { certPendingRevoke = nil }
+            } message: {
+                Text("Las apps firmadas con este certificado dejarán de abrir hasta volver a firmarlas.")
+            }
+            .confirmationDialog(
+                "¿Eliminar App ID?",
+                isPresented: Binding(
+                    get: { appIdPendingDelete != nil },
+                    set: { if !$0 { appIdPendingDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let item = appIdPendingDelete {
+                    Button("Eliminar \(item.name)", role: .destructive) {
+                        vm.deleteAppId(item)
+                        appIdPendingDelete = nil
+                    }
+                }
+                Button("Cancelar", role: .cancel) { appIdPendingDelete = nil }
+            } message: {
+                Text("Esta acción libera el registro en tu cuenta Apple Developer.")
+            }
+            .confirmationDialog(
+                "¿Reiniciar datos de Anisette?",
+                isPresented: $confirmResetAnisette,
+                titleVisibility: .visible
+            ) {
+                Button("Reiniciar Anisette", role: .destructive) {
+                    vm.resetAnisette()
+                }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Tendrás que volver a autenticar tu sesión Apple ID si el servidor lo solicita.")
+            }
             .onAppear {
                 if email.isEmpty {
                     email = vm.settings.savedEmail

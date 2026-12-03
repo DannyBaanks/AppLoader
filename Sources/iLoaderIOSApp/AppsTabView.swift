@@ -4,12 +4,16 @@ import iLoaderIOSCore
 
 struct AppsTabView: View {
     @EnvironmentObject private var vm: AppViewModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let switchToInstall: () -> Void
+
     @State private var selectedFilter: UnifiedLibraryFilter = .all
     @State private var showSelfIpaPicker = false
     @State private var selectedContainerForDetails: ContainerAppRecord?
     @State private var containerPendingUpdate: ContainerAppRecord?
     @State private var containerPendingDelete: ContainerAppRecord?
+    @State private var nativePendingRemove: InstalledAppRecord?
 
     private var ipaContentTypes: [UTType] {
         var types: [UTType] = [.zip, .data]
@@ -48,118 +52,36 @@ struct AppsTabView: View {
         }
     }
 
+    private var isCompletelyEmpty: Bool {
+        vm.installedApps.isEmpty && vm.containerApps.isEmpty
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 8) {
-                        StatusPill(
-                            title: vm.loginInfo == nil ? "Sin sesión" : "Apple ID",
-                            icon: vm.loginInfo == nil ? "person.crop.circle.badge.xmark" : "checkmark.seal.fill",
-                            tint: vm.loginInfo == nil ? .orange : .green
-                        )
-                        StatusPill(
-                            title: vm.pairingSummary == nil ? "Sin pairing" : "Pairing",
-                            icon: vm.pairingSummary == nil ? "cable.connector.slash" : "iphone.radiowaves.left.and.right",
-                            tint: vm.pairingSummary == nil ? .orange : .blue
-                        )
-                        StatusPill(
-                            title: vm.liveProcessBundleId != nil ? "Contenedor" : "Solo nativo",
-                            icon: vm.liveProcessBundleId != nil ? "shippingbox.fill" : "shippingbox",
-                            tint: vm.liveProcessBundleId != nil ? .purple : .secondary
-                        )
-                    }
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: ALSpacing.lg) {
+                    statusCard
 
-                    Picker("Filtro de biblioteca", selection: $selectedFilter) {
-                        ForEach(UnifiedLibraryFilter.allCases) { f in
-                            Text(f.rawValue).tag(f)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    filterStrip
 
-                    Button {
-                        vm.renewAllNow()
-                    } label: {
-                        Label("Renovar apps nativas ahora", systemImage: "arrow.triangle.2.circlepath")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(vm.installedApps.isEmpty || vm.isBusy)
-                } footer: {
-                    if vm.renewalSettings.enabled {
-                        Text("Renovación automática nativa activa (umbral: \(vm.renewalSettings.thresholdHours.rawValue) h). Renovar AppLoader no refirma automáticamente los contenedores; su vigencia depende del certificado activo del equipo.")
+                    if isCompletelyEmpty {
+                        emptyLibraryCard
                     } else {
-                        Text("Renovación automática desactivada (opt-in en Ajustes). Las apps nativas y contenidas se gestionan por separado.")
-                    }
-                }
-
-                if !filteredContainerApps.isEmpty || selectedFilter == .container {
-                    Section {
-                        if filteredContainerApps.isEmpty {
-                            Text("No hay aplicaciones importadas en Contenedor. Selecciona un .ipa en la pestaña Instalar y elige «Importar como aplicación contenida».")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        } else {
-                            ForEach(filteredContainerApps) { app in
-                                ContainerAppRow(
-                                    app: app,
-                                    activeCertSerial: vm.lastKnownCertSerial,
-                                    isBusy: vm.isBusy,
-                                    canLaunch: vm.liveProcessBundleId != nil,
-                                    onLaunch: { vm.launchContainerApp(app) },
-                                    onInspect: { selectedContainerForDetails = app },
-                                    onResign: { vm.resignContainerApp(app) }
-                                )
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) {
-                                        containerPendingDelete = app
-                                    } label: {
-                                        Label("Eliminar", systemImage: "trash")
-                                    }
-                                }
-                            }
+                        if !filteredContainerApps.isEmpty || selectedFilter == .container {
+                            containerSection
                         }
-                    } header: {
-                        Text("Aplicaciones en Contenedor — LiveContainer (\(filteredContainerApps.count))")
-                    } footer: {
-                        Text("Ejecutadas dentro de LiveProcess sin instalarse en SpringBoard. Separación lógica de datos por contenedor; no equivale a un sandbox de sistema independiente entre invitados.")
-                    }
-                }
 
-                if !filteredNativeApps.isEmpty || selectedFilter == .native || selectedFilter == .all {
-                    Section("Aplicaciones Nativas — iOS (\(filteredNativeApps.count))") {
-                        if filteredNativeApps.isEmpty {
-                            Text("Sin aplicaciones nativas en este filtro.")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        } else {
-                            ForEach(filteredNativeApps) { app in
-                                InstalledAppRow(
-                                    app: app,
-                                    autoRenewalGlobalEnabled: vm.renewalSettings.enabled,
-                                    isBusy: vm.isBusy,
-                                    onRefresh: { vm.refreshInstalledApp(app) },
-                                    onToggleAutoRenew: { authorized in
-                                        vm.setAppAutoRenewAuthorized(bundleId: app.bundleId, authorized: authorized)
-                                    },
-                                    onAttachSelfIpa: { showSelfIpaPicker = true }
-                                )
-                                .swipeActions(edge: .trailing) {
-                                    if !app.isSelfApp {
-                                        Button(role: .destructive) {
-                                            vm.removeInstalledRecord(app)
-                                        } label: {
-                                            Label("Quitar", systemImage: "trash")
-                                        }
-                                    }
-                                }
-                            }
+                        if !filteredNativeApps.isEmpty || selectedFilter == .native || selectedFilter == .all {
+                            nativeSection
                         }
                     }
+
+                    renewalFootnote
                 }
+                .padding(.horizontal, ALSpacing.lg)
+                .padding(.vertical, ALSpacing.md)
             }
-            .listStyle(.insetGrouped)
+            .background(ALColor.canvas)
             .navigationTitle("AppLoader")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -167,7 +89,9 @@ struct AppsTabView: View {
                         switchToInstall()
                     } label: {
                         Image(systemName: "plus")
+                            .frame(minWidth: ALSpacing.touchMin, minHeight: ALSpacing.touchMin)
                     }
+                    .accessibilityLabel("Importar IPA")
                 }
             }
             .onAppear {
@@ -224,6 +148,26 @@ struct AppsTabView: View {
             } message: {
                 Text("Puedes eliminar por completo el contenedor o conservar su carpeta de datos para una reimportación posterior.")
             }
+            .confirmationDialog(
+                "Quitar \(nativePendingRemove?.appName ?? "aplicación") de la lista",
+                isPresented: Binding(
+                    get: { nativePendingRemove != nil },
+                    set: { if !$0 { nativePendingRemove = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = nativePendingRemove {
+                    Button("Quitar registro", role: .destructive) {
+                        vm.removeInstalledRecord(target)
+                        nativePendingRemove = nil
+                    }
+                }
+                Button("Cancelar", role: .cancel) {
+                    nativePendingRemove = nil
+                }
+            } message: {
+                Text("Esto solo quita el registro de AppLoader; no desinstala la app de tu iPhone.")
+            }
             .fileImporter(
                 isPresented: $showSelfIpaPicker,
                 allowedContentTypes: ipaContentTypes,
@@ -253,46 +197,192 @@ struct AppsTabView: View {
             }
         }
     }
-}
 
-private struct StatusPill: View {
-    let title: String
-    let icon: String
-    let tint: Color
+    // MARK: - Subvistas de pantalla producto
 
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.caption2)
-                .foregroundColor(tint)
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .lineLimit(1)
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: ALSpacing.md) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: ALSpacing.sm) {
+                    statusItems
+                }
+            } else {
+                HStack(spacing: ALSpacing.sm) {
+                    statusItems
+                }
+            }
+
+            Divider()
+
+            Button {
+                vm.renewAllNow()
+            } label: {
+                Label("Renovar apps nativas ahora", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(vm.installedApps.isEmpty || vm.isBusy)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .background(tint.opacity(0.12), in: Capsule())
+        .padding(ALSpacing.lg)
+        .background(ALColor.surface, in: ALShape.card)
     }
-}
 
-private struct ModalityBadge: View {
-    let modality: ExecutionModality
+    @ViewBuilder
+    private var statusItems: some View {
+        ALStatusRowItem(
+            title: "Cuenta",
+            value: vm.loginInfo == nil ? "Sin sesión" : "Apple ID",
+            icon: vm.loginInfo == nil ? "person.crop.circle.badge.xmark" : "checkmark.seal",
+            needsAttention: vm.loginInfo == nil
+        )
+        ALStatusRowItem(
+            title: "Dispositivo",
+            value: vm.pairingSummary == nil ? "Sin pairing" : "Vinculado",
+            icon: vm.pairingSummary == nil ? "cable.connector.slash" : "iphone.radiowaves.left.and.right",
+            needsAttention: vm.pairingSummary == nil
+        )
+        ALStatusRowItem(
+            title: "Runtime",
+            value: vm.liveProcessBundleId != nil ? "Contenedor" : "Solo nativo",
+            icon: "shippingbox",
+            needsAttention: false
+        )
+    }
 
-    var body: some View {
-        Text(modality.shortBadge)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-                (modality == .container ? Color.purple : Color.blue).opacity(0.15),
-                in: Capsule()
+    private var filterStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: ALSpacing.sm) {
+                ForEach(UnifiedLibraryFilter.allCases) { filter in
+                    let active = selectedFilter == filter
+                    Button {
+                        withAnimation(ALMotion.easeOut(reduceMotion: reduceMotion)) {
+                            selectedFilter = filter
+                        }
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.subheadline.weight(active ? .semibold : .regular))
+                            .foregroundStyle(active ? Color.white : ALColor.textPrimary)
+                            .padding(.horizontal, ALSpacing.md)
+                            .frame(minHeight: ALSpacing.touchMin)
+                            .background(active ? ALColor.accent : ALColor.surface, in: ALShape.control)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? [.isSelected] : [])
+                }
+            }
+        }
+    }
+
+    private var emptyLibraryCard: some View {
+        VStack(alignment: .leading, spacing: ALSpacing.sm) {
+            Text("Aún no hay aplicaciones")
+                .font(.headline)
+                .foregroundStyle(ALColor.textPrimary)
+            Text("Importa un archivo .ipa para instalarlo de forma nativa o ejecutarlo dentro de LiveContainer.")
+                .font(.subheadline)
+                .foregroundStyle(ALColor.textSecondary)
+            Button {
+                switchToInstall()
+            } label: {
+                Label("Ir a Instalar", systemImage: "arrow.down.app")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: ALSpacing.touchMin)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, ALSpacing.xs)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ALSpacing.lg)
+        .background(ALColor.surface, in: ALShape.card)
+    }
+
+    private var containerSection: some View {
+        VStack(alignment: .leading, spacing: ALSpacing.sm) {
+            ALSectionHeader(
+                title: "En Contenedor (LiveContainer)",
+                count: filteredContainerApps.count,
+                subtitle: "Ejecutadas en LiveProcess sin instalarse en SpringBoard. Separación lógica de datos por contenedor."
             )
-            .foregroundColor(modality == .container ? .purple : .blue)
+
+            if filteredContainerApps.isEmpty {
+                Text("No hay aplicaciones en Contenedor para este filtro. Selecciona un .ipa en Instalar y elige «Importar como aplicación contenida».")
+                    .font(.footnote)
+                    .foregroundStyle(ALColor.textSecondary)
+                    .padding(ALSpacing.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ALColor.surface, in: ALShape.card)
+            } else {
+                VStack(spacing: ALSpacing.sm) {
+                    ForEach(filteredContainerApps) { app in
+                        ContainerAppCard(
+                            app: app,
+                            activeCertSerial: vm.lastKnownCertSerial,
+                            isBusy: vm.isBusy,
+                            canLaunch: vm.liveProcessBundleId != nil,
+                            onLaunch: { vm.launchContainerApp(app) },
+                            onInspect: { selectedContainerForDetails = app },
+                            onResign: { vm.resignContainerApp(app) },
+                            onDelete: { containerPendingDelete = app }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private var nativeSection: some View {
+        VStack(alignment: .leading, spacing: ALSpacing.sm) {
+            ALSectionHeader(
+                title: "Nativas (iOS)",
+                count: filteredNativeApps.count
+            )
+
+            if filteredNativeApps.isEmpty {
+                Text("Sin aplicaciones nativas en este filtro.")
+                    .font(.footnote)
+                    .foregroundStyle(ALColor.textSecondary)
+                    .padding(ALSpacing.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ALColor.surface, in: ALShape.card)
+            } else {
+                VStack(spacing: ALSpacing.sm) {
+                    ForEach(filteredNativeApps) { app in
+                        InstalledAppCard(
+                            app: app,
+                            autoRenewalGlobalEnabled: vm.renewalSettings.enabled,
+                            isBusy: vm.isBusy,
+                            onRefresh: { vm.refreshInstalledApp(app) },
+                            onToggleAutoRenew: { authorized in
+                                vm.setAppAutoRenewAuthorized(bundleId: app.bundleId, authorized: authorized)
+                            },
+                            onAttachSelfIpa: { showSelfIpaPicker = true },
+                            onRemove: app.isSelfApp ? nil : { nativePendingRemove = app }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private var renewalFootnote: some View {
+        Group {
+            if vm.renewalSettings.enabled {
+                Text("Renovación automática nativa activa (umbral: \(vm.renewalSettings.thresholdHours.rawValue) h). Renovar AppLoader no refirma automáticamente los contenedores; su vigencia depende del certificado activo del equipo.")
+            } else {
+                Text("Renovación automática desactivada (opt-in en Ajustes). Las apps nativas y contenidas se gestionan por separado.")
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(ALColor.textSecondary)
+        .padding(.horizontal, ALSpacing.xs)
     }
 }
 
-private struct ContainerAppRow: View {
+// MARK: - Tarjetas de aplicación
+
+private struct ContainerAppCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let app: ContainerAppRecord
     let activeCertSerial: String?
     let isBusy: Bool
@@ -300,6 +390,7 @@ private struct ContainerAppRow: View {
     let onLaunch: () -> Void
     let onInspect: () -> Void
     let onResign: () -> Void
+    let onDelete: () -> Void
 
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -312,88 +403,123 @@ private struct ContainerAppRow: View {
         app.needsResign(activeCertSerial: activeCertSerial)
     }
 
+    private var statusColor: Color {
+        if app.status.isError { return ALColor.danger }
+        if needsResign { return ALColor.attention }
+        return ALColor.textSecondary
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.purple.opacity(0.16))
-                    .frame(width: 44, height: 44)
-                    .overlay(
-                        Image(systemName: "shippingbox.fill")
-                            .font(.title3)
-                            .foregroundColor(.purple)
-                    )
+        VStack(alignment: .leading, spacing: ALSpacing.md) {
+            headerLayout
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(app.appName)
-                            .font(.headline)
-                            .lineLimit(1)
-                        ModalityBadge(modality: .container)
-                    }
-                    Text("\(app.bundleId) · v\(app.version) · \(app.formattedSize)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(app.status.isError ? Color.red : (needsResign ? Color.orange : Color.green))
-                            .frame(width: 7, height: 7)
-                        Text(needsResign ? "Requiere refirmado JIT-less" : app.status.displayLabel)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(app.status.isError ? .red : .primary)
-                            .lineLimit(1)
-                    }
+            VStack(alignment: .leading, spacing: ALSpacing.xxs) {
+                Text("Importada: \(Self.dateFormatter.string(from: app.importedAt))")
+                if let serial = app.signedCertSerial, !serial.isEmpty {
+                    Text("Firma JIT-less · Cert \(serial.prefix(10))… · Slot Keychain #\(app.keychainGroupId)")
                 }
-
-                Spacer()
-
-                if needsResign {
-                    Button("Refirmar") {
-                        onResign()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
-                    .controlSize(.small)
-                    .disabled(isBusy)
-                } else {
-                    Button("Abrir") {
-                        onLaunch()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.purple)
-                    .controlSize(.small)
-                    .disabled(isBusy || !canLaunch)
+                if let err = app.lastError, !err.isEmpty {
+                    Text("Último error: \(err)")
+                        .foregroundStyle(ALColor.danger)
                 }
             }
+            .font(.caption)
+            .foregroundStyle(ALColor.textSecondary)
+        }
+        .padding(ALSpacing.lg)
+        .background(ALColor.surface, in: ALShape.card)
+    }
 
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Importada: \(Self.dateFormatter.string(from: app.importedAt))")
-                    if let serial = app.signedCertSerial, !serial.isEmpty {
-                        Text("Firma JIT-less · Cert \(serial.prefix(10))… · Slot Keychain #\(app.keychainGroupId)")
-                    }
-                    if let err = app.lastError, !err.isEmpty {
-                        Text("Último error: \(err)")
-                            .foregroundColor(.red)
-                            .lineLimit(2)
-                    }
+    @ViewBuilder
+    private var headerLayout: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: ALSpacing.sm) {
+                titleBlock
+                actionButtons
+            }
+        } else {
+            HStack(alignment: .top, spacing: ALSpacing.md) {
+                iconBadge
+                titleBlock
+                Spacer(minLength: ALSpacing.xs)
+                actionButtons
+            }
+        }
+    }
+
+    private var iconBadge: some View {
+        Image(systemName: "shippingbox")
+            .font(.title3)
+            .foregroundStyle(ALColor.textPrimary)
+            .frame(width: ALSpacing.touchMin, height: ALSpacing.touchMin)
+            .background(ALColor.surfaceMuted, in: ALShape.control)
+            .accessibilityHidden(true)
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: ALSpacing.xs) {
+            HStack(spacing: ALSpacing.xs) {
+                Text(app.appName)
+                    .font(.headline)
+                    .foregroundStyle(ALColor.textPrimary)
+                ALTag(text: ExecutionModality.container.shortBadge)
+            }
+            Text("\(app.bundleId) · v\(app.version) · \(app.formattedSize)")
+                .font(.caption)
+                .foregroundStyle(ALColor.textSecondary)
+                .truncationMode(.middle)
+            Text(needsResign ? "Requiere refirmado JIT-less" : app.status.displayLabel)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(statusColor)
+        }
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: ALSpacing.xs) {
+            if needsResign {
+                Button("Refirmar") {
+                    onResign()
                 }
-                .font(.caption2)
-                .foregroundColor(.secondary)
+                .buttonStyle(.borderedProminent)
+                .tint(ALColor.attention)
+                .frame(minHeight: ALSpacing.touchMin)
+                .disabled(isBusy)
+            } else {
+                Button("Abrir") {
+                    onLaunch()
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: ALSpacing.touchMin)
+                .disabled(isBusy || !canLaunch)
+            }
 
-                Spacer()
-
+            Menu {
                 Button {
                     onInspect()
                 } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.body)
+                    Label("Ver detalles y respaldo", systemImage: "info.circle")
                 }
-                .buttonStyle(.borderless)
+                Button {
+                    onResign()
+                } label: {
+                    Label("Refirmar binarios", systemImage: "signature")
+                }
+                .disabled(isBusy)
+                Divider()
+                Button(role: .destructive) {
+                    onDelete()
+                } label: {
+                    Label("Eliminar contenedor", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body)
+                    .foregroundStyle(ALColor.textSecondary)
+                    .frame(minWidth: ALSpacing.touchMin, minHeight: ALSpacing.touchMin)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("Más opciones de \(app.appName)")
         }
-        .padding(.vertical, 6)
     }
 }
 
@@ -440,7 +566,7 @@ private struct ContainerAppDetailSheet: View {
                     Section("Último error registrado") {
                         Text(err)
                             .font(.footnote)
-                            .foregroundColor(.red)
+                            .foregroundStyle(ALColor.danger)
                     }
                 }
 
@@ -449,7 +575,7 @@ private struct ContainerAppDetailSheet: View {
                         ForEach(app.compatibilityNotes, id: \.self) { note in
                             Text(note)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(ALColor.textSecondary)
                         }
                     }
                 }
@@ -507,13 +633,15 @@ private struct ContainerAppDetailSheet: View {
     }
 }
 
-private struct InstalledAppRow: View {
+private struct InstalledAppCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let app: InstalledAppRecord
     let autoRenewalGlobalEnabled: Bool
     let isBusy: Bool
     let onRefresh: () -> Void
     let onToggleAutoRenew: (Bool) -> Void
     let onAttachSelfIpa: () -> Void
+    let onRemove: (() -> Void)?
 
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -522,87 +650,42 @@ private struct InstalledAppRow: View {
         return f
     }()
 
+    private var expiryTone: Color {
+        if app.isExpired() { return ALColor.danger }
+        if app.remainingDays() <= 2 { return ALColor.attention }
+        return ALColor.textSecondary
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(app.isSelfApp ? Color.indigo.opacity(0.18) : Color.accentColor.opacity(0.15))
-                    .frame(width: 44, height: 44)
-                    .overlay(
-                        Image(systemName: app.isSelfApp ? "arrow.triangle.2.circlepath.circle.fill" : "app.fill")
-                            .font(.title3)
-                            .foregroundColor(app.isSelfApp ? .indigo : .accentColor)
-                    )
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(app.appName)
-                            .font(.headline)
-                            .lineLimit(1)
-                        ModalityBadge(modality: .native)
-                        if app.isSelfApp {
-                            Text("Host")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.indigo.opacity(0.15), in: Capsule())
-                                .foregroundColor(.indigo)
-                        }
-                    }
-                    Text("\(app.bundleId) · v\(app.version)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(app.isExpired() ? Color.red : (app.remainingDays() <= 2 ? Color.orange : Color.green))
-                            .frame(width: 7, height: 7)
-                        Text(app.expiryLabel())
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(app.isExpired() ? .red : .primary)
-                        if app.expiryIsFromProfile {
-                            Text("· Perfil real")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                }
-
-                Spacer()
-
-                Button("Renovar") {
-                    onRefresh()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(isBusy)
-            }
+        VStack(alignment: .leading, spacing: ALSpacing.md) {
+            headerLayout
 
             if app.isSelfApp && app.ipaLocalPath.isEmpty {
                 Button {
                     onAttachSelfIpa()
                 } label: {
-                    Label("Adjuntar IPA (opcional, respaldo si caduca certificado)", systemImage: "doc.badge.plus")
+                    Label("Adjuntar IPA (respaldo si caduca certificado)", systemImage: "doc.badge.plus")
                         .font(.caption.weight(.medium))
+                        .frame(minHeight: ALSpacing.touchMin)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
             }
+
+            Divider()
 
             Toggle(isOn: Binding(
                 get: { app.autoRenewAuthorized },
                 set: { onToggleAutoRenew($0) }
             )) {
                 Text("Autorizar renovación automática")
-                    .font(.caption.weight(.medium))
+                    .font(.subheadline)
             }
-            .tint(.accentColor)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                 Text("Vence: \(Self.dateFormatter.string(from: app.expiresAt))")
                 if let last = app.lastAttemptAt {
                     Text("Último intento: \(Self.dateFormatter.string(from: last)) — \(app.lastAttemptResult.displayLabel)")
-                        .foregroundColor(app.lastAttemptResult.isFailure ? .red : .secondary)
+                        .foregroundStyle(app.lastAttemptResult.isFailure ? ALColor.danger : ALColor.textSecondary)
                 } else {
                     Text("Último intento: \(app.lastAttemptResult.displayLabel)")
                 }
@@ -610,9 +693,89 @@ private struct InstalledAppRow: View {
                     Text("Siguiente comprobación: \(Self.dateFormatter.string(from: next))")
                 }
             }
-            .font(.caption2)
-            .foregroundColor(.secondary)
+            .font(.caption)
+            .foregroundStyle(ALColor.textSecondary)
         }
-        .padding(.vertical, 6)
+        .padding(ALSpacing.lg)
+        .background(ALColor.surface, in: ALShape.card)
+    }
+
+    @ViewBuilder
+    private var headerLayout: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: ALSpacing.sm) {
+                titleBlock
+                actionButtons
+            }
+        } else {
+            HStack(alignment: .top, spacing: ALSpacing.md) {
+                Image(systemName: app.isSelfApp ? "arrow.triangle.2.circlepath.circle" : "app")
+                    .font(.title3)
+                    .foregroundStyle(ALColor.textPrimary)
+                    .frame(width: ALSpacing.touchMin, height: ALSpacing.touchMin)
+                    .background(ALColor.surfaceMuted, in: ALShape.control)
+                    .accessibilityHidden(true)
+
+                titleBlock
+                Spacer(minLength: ALSpacing.xs)
+                actionButtons
+            }
+        }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: ALSpacing.xs) {
+            HStack(spacing: ALSpacing.xs) {
+                Text(app.appName)
+                    .font(.headline)
+                    .foregroundStyle(ALColor.textPrimary)
+                ALTag(text: ExecutionModality.native.shortBadge)
+                if app.isSelfApp {
+                    ALTag(text: "Host")
+                }
+            }
+            Text("\(app.bundleId) · v\(app.version)")
+                .font(.caption)
+                .foregroundStyle(ALColor.textSecondary)
+                .truncationMode(.middle)
+            HStack(spacing: ALSpacing.xs) {
+                Text(app.expiryLabel())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(expiryTone)
+                if app.expiryIsFromProfile {
+                    Text("· Perfil real")
+                        .font(.caption)
+                        .foregroundStyle(ALColor.textSecondary)
+                }
+            }
+        }
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: ALSpacing.xs) {
+            Button("Renovar") {
+                onRefresh()
+            }
+            .buttonStyle(.bordered)
+            .frame(minHeight: ALSpacing.touchMin)
+            .disabled(isBusy)
+
+            if let onRemove {
+                Menu {
+                    Button(role: .destructive) {
+                        onRemove()
+                    } label: {
+                        Label("Quitar de la lista", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.body)
+                        .foregroundStyle(ALColor.textSecondary)
+                        .frame(minWidth: ALSpacing.touchMin, minHeight: ALSpacing.touchMin)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Más opciones de \(app.appName)")
+            }
+        }
     }
 }

@@ -28,7 +28,7 @@ struct InstallTabView: View {
                     }
 
                     if let meta = vm.selectedIpaMeta {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: ALSpacing.xs) {
                             Text(meta.appName)
                                 .font(.headline)
                             LabeledContent("Bundle ID", value: meta.bundleId)
@@ -51,9 +51,9 @@ struct InstallTabView: View {
                                 value: meta.isEncryptedFairplay ? "Sí (bloqueado)" : "No"
                             )
                             .font(.caption)
-                            .foregroundColor(meta.isEncryptedFairplay ? .red : .secondary)
+                            .foregroundStyle(meta.isEncryptedFairplay ? ALColor.danger : ALColor.textSecondary)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, ALSpacing.xs)
                     }
                 }
 
@@ -62,13 +62,11 @@ struct InstallTabView: View {
                         ModalityCompatibilityRow(
                             title: "Nativa (iOS)",
                             icon: "iphone",
-                            tint: .blue,
                             compat: report.native
                         )
                         ModalityCompatibilityRow(
                             title: "Contenedor (LiveContainer)",
-                            icon: "shippingbox.fill",
-                            tint: .purple,
+                            icon: "shippingbox",
                             compat: vm.isContainerRuntimeCompiled
                                 ? report.container
                                 : ModalityCompatibility(
@@ -104,7 +102,7 @@ struct InstallTabView: View {
                         )
                     } label: {
                         Label("Firmar e instalar en este iPhone", systemImage: "iphone.and.arrow.forward")
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(!nativeAllowed)
@@ -112,18 +110,17 @@ struct InstallTabView: View {
                     Button {
                         vm.importSelectedIPAToContainer()
                     } label: {
-                        Label("Importar como aplicación contenida", systemImage: "shippingbox.and.arrow.backward.fill")
-                            .frame(maxWidth: .infinity)
+                        Label("Importar como aplicación contenida", systemImage: "shippingbox.and.arrow.backward")
+                            .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.purple)
+                    .buttonStyle(.bordered)
                     .disabled(!containerAllowed)
 
                     Button {
                         vm.signSelectedIPAOnly()
                     } label: {
                         Label("Solo firmar y exportar .ipa", systemImage: "signature")
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
                     }
                     .buttonStyle(.bordered)
                     .disabled(!exportAllowed)
@@ -131,10 +128,9 @@ struct InstallTabView: View {
                     if let signedURL = vm.lastSignedIpaURL {
                         ShareLink(item: signedURL) {
                             Label("Compartir / Guardar IPA firmado", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
+                                .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
+                        .buttonStyle(.bordered)
                     }
                 } header: {
                     Text("4. Seleccionar modalidad explícita")
@@ -165,32 +161,33 @@ struct InstallTabView: View {
 private struct ModalityCompatibilityRow: View {
     let title: String
     let icon: String
-    let tint: Color
     let compat: ModalityCompatibility
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: ALSpacing.xs) {
+            HStack(spacing: ALSpacing.sm) {
                 Image(systemName: icon)
-                    .foregroundColor(compat.supported ? tint : .red)
+                    .foregroundStyle(compat.supported ? ALColor.textPrimary : ALColor.danger)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(compat.supported ? "Compatible" : "Bloqueada")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(compat.supported ? .green : .red)
+                ALTag(
+                    text: compat.supported ? "Compatible" : "Bloqueada",
+                    tone: compat.supported ? .neutral : .danger
+                )
             }
             if let reason = compat.blockingReason {
                 Text(reason)
                     .font(.caption)
-                    .foregroundColor(.red)
+                    .foregroundStyle(ALColor.danger)
             }
             ForEach(compat.warnings, id: \.self) { warn in
                 Text("• \(warn)")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(ALColor.textSecondary)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, ALSpacing.xxs)
     }
 }

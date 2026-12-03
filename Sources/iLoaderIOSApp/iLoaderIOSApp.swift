@@ -41,6 +41,7 @@ struct iLoaderIOSApp: App {
 
 struct RootTabView: View {
     @EnvironmentObject private var vm: AppViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var musicLibrary = LibraryStore()
     @State private var selectedTab = 0
 
@@ -79,30 +80,32 @@ struct RootTabView: View {
             }
 
             if vm.isBusy {
-                VStack(spacing: 8) {
+                VStack(spacing: ALSpacing.sm) {
                     ProgressView(value: Double(max(0.05, min(1.0, vm.progressValue))))
                         .progressViewStyle(.linear)
                     HStack {
-                        ProgressView()
-                            .scaleEffect(0.8)
+                        if !reduceMotion {
+                            ProgressView()
+                                .scaleEffect(0.8)
+                        }
                         Text(vm.progressStage.isEmpty ? "Procesando…" : vm.progressStage)
                             .font(.footnote.weight(.medium))
                             .lineLimit(2)
                         Spacer()
                         Text("\(Int(vm.progressValue * 100))%")
                             .font(.caption.monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(ALColor.textSecondary)
                     }
                 }
-                .padding(14)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(ALSpacing.md)
+                .background(.ultraThinMaterial, in: ALShape.card)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    ALShape.card
+                        .strokeBorder(ALColor.separator, lineWidth: 1)
                 )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 60)
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                .padding(.horizontal, ALSpacing.lg)
+                .padding(.bottom, ALSpacing.xl * 2 + ALSpacing.md)
+                .accessibilityElement(children: .combine)
             }
         }
         .fullScreenCover(item: $vm.activeGuestSession) { session in
@@ -132,7 +135,7 @@ struct RootTabView: View {
                 set: { if !$0 { vm.errorMessage = nil } }
             )
         ) {
-            Button("Aceptar", role: .cancel) { vm.errorMessage = nil }
+            Button("Entendido", role: .cancel) { vm.errorMessage = nil }
         } message: {
             Text(vm.errorMessage ?? "")
         }
@@ -143,7 +146,7 @@ struct RootTabView: View {
                 set: { if !$0 { vm.statusMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) { vm.statusMessage = nil }
+            Button("Listo", role: .cancel) { vm.statusMessage = nil }
         } message: {
             Text(vm.statusMessage ?? "")
         }

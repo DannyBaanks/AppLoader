@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#112b1d"/>
+      <stop offset="55%" stop-color="#0a1610"/>
+      <stop offset="100%" stop-color="#060b08"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="54%" r="48%">
+      <stop offset="0%" stop-color="#2ee87c" stop-opacity=".42"/>
+      <stop offset="55%" stop-color="#10b981" stop-opacity=".16"/>
+      <stop offset="100%" stop-color="#060b08" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="catStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6effa8"/>
+      <stop offset="50%" stop-color="#22e577"/>
+      <stop offset="100%" stop-color="#0ea55e"/>
+    </linearGradient>
+    <linearGradient id="letterGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#f2fff7"/>
+      <stop offset="52%" stop-color="#8affba"/>
+      <stop offset="100%" stop-color="#25e67a"/>
+    </linearGradient>
+    <linearGradient id="barGrad" gradientUnits="userSpaceOnUse" x1="214" y1="282" x2="298" y2="282">
+      <stop offset="0%" stop-color="#22e577"/>
+      <stop offset="50%" stop-color="#d4ffe6"/>
+      <stop offset="100%" stop-color="#22e577"/>
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="letterGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Fondo oscuro esmeralda full-bleed (iOS recorta el squircle automáticamente) -->
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="264" r="220" fill="url(#halo)"/>
+
+  <!-- Patitas de circuito inferiores estilo ISyCo / ISyMCP -->
+  <g stroke="url(#catStroke)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M188 372 L188 410 L146 410"/>
+    <path d="M324 372 L324 410 L366 410"/>
+  </g>
+  <circle cx="136" cy="410" r="14" fill="#6effa8"/>
+  <circle cx="136" cy="410" r="6" fill="#f2fff7"/>
+  <circle cx="376" cy="410" r="14" fill="#18cf6d"/>
+  <circle cx="376" cy="410" r="6" fill="#f2fff7"/>
+
+  <!-- Silueta del gato ISyCo con relleno oscuro esmeralda y borde verde luminoso -->
+  <path
+    d="M116 172
+       L102 98 C100 84 114 76 126 84 L196 138
+       L316 138
+       L386 84 C398 76 412 84 410 98 L396 172
+       C416 196 426 226 426 262
+       C426 336 382 374 294 374
+       L218 374
+       C130 374 86 336 86 262
+       C86 226 96 196 116 172 Z"
+    fill="#0c1b13"
+    stroke="url(#catStroke)"
+    stroke-width="16"
+    stroke-linejoin="round"
+    filter="url(#glow)"
+  />
+
+  <!-- Anillos sutiles de núcleo loader dentro del rostro -->
+  <circle cx="256" cy="260" r="90" fill="none" stroke="#8affba" stroke-opacity=".12" stroke-width="3"/>
+  <circle cx="256" cy="260" r="60" fill="none" stroke="#22e577" stroke-opacity=".22" stroke-width="3"/>
+
+  <!-- Letra "A" geométrica (guiño a iLoader en verde, "A" de AppLoader) -->
+  <g filter="url(#letterGlow)">
+    <!-- Patas principales de la A -->
+    <path
+      d="M188 328 L244 190 C248 180 264 180 268 190 L324 328"
+      fill="none"
+      stroke="url(#letterGrad)"
+      stroke-width="28"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <!-- Travesaño central luminoso de la A -->
+    <path
+      d="M214 282 L298 282"
+      fill="none"
+      stroke="url(#barGrad)"
+      stroke-width="22"
+      stroke-linecap="round"
+    />
+  </g>
+
+  <!-- Punto de estado / nodo loader en el vértice superior de la A -->
+  <circle cx="256" cy="188" r="7" fill="#f2fff7"/>
+</svg>

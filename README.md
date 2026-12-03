@@ -6,6 +6,8 @@
 
 <br /><br />
 
+<img src="docs/assets/icon.svg" alt="AppLoader — Logo oficial familia ISyCo" width="96" height="96" />
+
 <h1>AppLoader</h1>
 
 <p>

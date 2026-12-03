@@ -3,3 +3,4 @@ bundleID: dev.isyco.iloaderios
 product: iLoaderIOS
 displayName: AppLoader
 infoPath: Info.plist
+iconPath: Resources/AppIcon.png

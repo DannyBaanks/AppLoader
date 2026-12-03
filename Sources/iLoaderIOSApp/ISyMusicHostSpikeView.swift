@@ -12,6 +12,7 @@ import iLoaderIOSCore
 struct ISyMusicHostSpikeView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var bridge = ISyMusicHostBridge()
+    @State private var showYouTubeAccount = false
 
     var body: some View {
         NavigationStack {
@@ -38,12 +39,54 @@ struct ISyMusicHostSpikeView: View {
             .navigationTitle("ISyMusic (Host Plan B)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cuenta YT") { showYouTubeAccount = true }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Cerrar") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showYouTubeAccount) {
+                YouTubeAccountSignInSheet()
+            }
         }
     }
+}
+
+/// Hoja opcional para iniciar sesión en la cuenta oficial de YouTube del usuario
+/// compartiendo `WKWebsiteDataStore.default()`, sin exponer el bridge `isyCompanion`.
+/// Así el reproductor IFrame oficial dentro de ISyMusic respeta el plan de la cuenta
+/// (Premium sin anuncios o cuenta gratuita con anuncios).
+private struct YouTubeAccountSignInSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            YouTubeAccountWebView()
+                .navigationTitle("Cuenta de YouTube")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Listo") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+private struct YouTubeAccountWebView: UIViewRepresentable {
+    static let loginURL = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://m.youtube.com/")!
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.allowsInlineMediaPlayback = true
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.load(URLRequest(url: Self.loginURL))
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
 @MainActor

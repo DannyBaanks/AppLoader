@@ -55,16 +55,11 @@ final class ISyMusicHostBridge: NSObject, ObservableObject, WKScriptMessageHandl
     @Published var rejectedCount = 0
     @Published var lastStatus = "Cargando ISyMusic HTTPS…"
 
+    private let router = CompanionProviderV1Router()
     weak var webView: WKWebView?
 
     private func isAllowedHostURL(_ url: URL?) -> Bool {
-        guard let url,
-              url.scheme?.lowercased() == "https",
-              url.host?.lowercased() == "dannybaanks.github.io",
-              url.path.hasPrefix("/ISyMusic") else {
-            return false
-        }
-        return true
+        router.isAllowedOrigin(url)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -90,65 +85,33 @@ final class ISyMusicHostBridge: NSObject, ObservableObject, WKScriptMessageHandl
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == Self.handlerName else { return }
 
-        // 1. Fail-closed: solo mainFrame y origen exacto de ISyMusic
-        guard message.frameInfo.isMainFrame,
-              isAllowedHostURL(message.frameInfo.request.url) else {
+        guard let dict = message.body as? [String: Any] else {
             rejectedCount += 1
-            lastStatus = "Rechazado: origen/frame no autorizado"
+            lastStatus = "Rechazado: payload no estructurado"
             return
         }
 
-        // 2. Validar dict y límite de tamaño
-        guard let dict = message.body as? [String: Any],
-              let rawData = try? JSONSerialization.data(withJSONObject: dict),
-              rawData.count <= CompanionTunnelConstants.maxBodyBytes else {
-            rejectedCount += 1
-            lastStatus = "Rechazado: payload inválido o > 8 KB"
-            return
+        let reply = router.handle(HostBridgeMessage(
+            isMainFrame: message.frameInfo.isMainFrame,
+            originURL: message.frameInfo.request.url,
+            body: dict
+        ))
+        acceptedCount = router.acceptedCount
+        rejectedCount = router.rejectedCount
+        if reply.accepted {
+            let op = (dict["op"] as? String) ?? "op"
+            lastStatus = "OK \(op) (music-provider.v1)"
+            if let externalURL = reply.openExternalURL {
+                UIApplication.shared.open(externalURL)
+            }
+            dispatchToPage(reply.payload)
+        } else {
+            lastStatus = "Rechazado: \(router.lastErrorCode ?? "DENIED")"
+            // Solo devolver error estructurado si el origen/frame estaba autorizado (evita fugas a terceros).
+            if message.frameInfo.isMainFrame && router.isAllowedOrigin(message.frameInfo.request.url) {
+                dispatchToPage(reply.payload)
+            }
         }
-
-        guard let reqId = dict["id"] as? String, !reqId.isEmpty, reqId.count <= 64,
-              let schema = dict["schema"] as? String, schema == CompanionTunnelConstants.schema,
-              let op = dict["op"] as? String else {
-            rejectedCount += 1
-            lastStatus = "Rechazado: schema o comando inválido"
-            return
-        }
-
-        let response: [String: Any]
-        switch op {
-        case "hello", "ping":
-            let seq = (dict["seq"] as? Int) ?? 0
-            acceptedCount += 1
-            lastStatus = "OK \(op) #\(seq) en mismo proceso"
-            response = [
-                "id": reqId,
-                "ok": true,
-                "schema": CompanionTunnelConstants.schema,
-                "transport": "wkwebview-host",
-                "app": "AppLoader",
-                "op": op,
-                "seq": seq,
-                "pong_ms": Int64(Date().timeIntervalSince1970 * 1000),
-                "synthetic": true,
-                "capabilities": [
-                    "synthetic_ping": true,
-                    "youtube_provider": false,
-                ],
-            ]
-        default:
-            rejectedCount += 1
-            lastStatus = "Rechazado: op no permitida (\(op))"
-            response = [
-                "id": reqId,
-                "ok": false,
-                "schema": CompanionTunnelConstants.schema,
-                "error": "UNKNOWN_OP",
-                "message": "Operación no permitida",
-            ]
-        }
-
-        dispatchToPage(response)
     }
 
     private func dispatchToPage(_ payload: [String: Any]) {

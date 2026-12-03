@@ -7,6 +7,7 @@ struct SettingsTabView: View {
     @ObservedObject private var companion = CompanionLoopbackServer.shared
     @State private var showPairingPicker = false
     @State private var showConsentSheet = false
+    @State private var showISyMusicHostSpike = false
 
     private var pairingContentTypes: [UTType] {
         var types: [UTType] = [.propertyList, .xml, .data]
@@ -242,6 +243,14 @@ struct SettingsTabView: View {
                     }
                     .buttonStyle(.bordered)
 
+                    Button {
+                        showISyMusicHostSpike = true
+                    } label: {
+                        Label("Abrir ISyMusic embebido (Plan B · WKWebView)", systemImage: "music.note.house")
+                            .frame(maxWidth: .infinity, minHeight: ALSpacing.touchMin)
+                    }
+                    .buttonStyle(.borderedProminent)
+
                     if companion.pairedOrigin != nil || companion.pairCode != nil {
                         Button(role: .destructive) {
                             companion.revokeSession()
@@ -267,6 +276,9 @@ struct SettingsTabView: View {
             .navigationTitle("Ajustes")
             .onAppear {
                 vm.refreshLiveProcessDetection()
+            }
+            .sheet(isPresented: $showISyMusicHostSpike) {
+                ISyMusicHostSpikeView()
             }
             .sheet(isPresented: $showConsentSheet) {
                 AutoRenewalConsentSheet(

@@ -102,6 +102,33 @@ struct SettingsTabView: View {
 
                 Section {
                     Toggle(
+                        "Restaurar apps incluidas automáticamente",
+                        isOn: Binding(
+                            get: { vm.settings.autoRestoreBundledApps },
+                            set: { newValue in
+                                vm.settings.autoRestoreBundledApps = newValue
+                                vm.persistState()
+                            }
+                        )
+                    )
+                    ForEach(vm.bundledApps) { def in
+                        VStack(alignment: .leading, spacing: ALSpacing.xxs) {
+                            Text(def.displayName)
+                                .font(.subheadline.weight(.medium))
+                            Text(def.note)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, ALSpacing.xxs)
+                    }
+                } header: {
+                    Text("Apps incluidas en el IPA")
+                } footer: {
+                    Text("Estas apps viajan dentro del IPA de AppLoader. Si falta alguna en la biblioteca al abrir la app (y hay emparejamiento con sesión Apple ID), AppLoader la reinstala y firma on-device en segundos, y la deja con renovación automática activa. La primera instalación con un certificado nuevo puede pedir confianza en Ajustes → General → VPN y gestión de dispositivos.")
+                }
+
+                Section {
+                    Toggle(
                         "Activar renovación automática",
                         isOn: Binding(
                             get: { vm.renewalSettings.enabled },

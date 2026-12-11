@@ -15,6 +15,7 @@ final class AppViewModel: ObservableObject {
     @Published var settings: SideloadSettings = SideloadSettings()
     @Published var renewalSettings: RenewalSettings = RenewalSettings()
     @Published var installedApps: [InstalledAppRecord] = []
+    @Published var bundledApps: [BundledAppDef] = BundledAppCatalog.all
     @Published var containerApps: [ContainerAppRecord] = []
     @Published var pendingJournal: OperationJournalEntry?
     @Published var lastKnownCertSerial: String?
@@ -64,6 +65,7 @@ final class AppViewModel: ObservableObject {
     let lcBackupsDir: URL
     private var pendingSelfRenewal: SelfRenewalCheckpoint?
     private var hasCheckedForegroundOnThisActivation = false
+    private var hasCheckedBundledRestoreOnThisActivation = false
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -337,6 +339,7 @@ final class AppViewModel: ObservableObject {
     func onAppBecameActive() {
         syncSelfAppRecordAndVerifyCheckpoint()
         rescheduleAlertsAndBackground()
+        ensureBundledAppsInstalled()
         guard renewalSettings.enabled, !hasCheckedForegroundOnThisActivation else { return }
         hasCheckedForegroundOnThisActivation = true
         let due = RenewalPlanner.dueApps(apps: installedApps, settings: renewalSettings)
@@ -348,6 +351,7 @@ final class AppViewModel: ObservableObject {
 
     func onAppMovedToBackground() {
         hasCheckedForegroundOnThisActivation = false
+        hasCheckedBundledRestoreOnThisActivation = false
         rescheduleAlertsAndBackground()
     }
 
@@ -431,6 +435,77 @@ final class AppViewModel: ObservableObject {
             self.statusMessage = "IPA cargado: \(meta.appName) \(meta.displayVersion)"
         } catch {
             self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Apps incluidas (bundled)
+
+    /// Copia el IPA incluido desde el bundle de la app a `IPAs/`, para que el record
+    /// pueda renovarlo después igual que una IPA importada a mano. Devuelve nil si el
+    /// `.ipa` no viene en el bundle (variante compilada sin `bundledapps/`).
+    private func stageBundledIPA(_ def: BundledAppDef) -> URL? {
+        let src = Bundle.main.bundleURL.appendingPathComponent(def.ipaBundleFileName)
+        guard FileManager.default.fileExists(atPath: src.path) else { return nil }
+        let dest = ipasDir.appendingPathComponent(def.stagedIpaFileName)
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: src, to: dest)
+            return dest
+        } catch {
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Revisión por activación: instala automáticamente las apps incluidas que falten
+    /// en la biblioteca (p. ej. WDA borrada del teléfono). Silencioso si faltan
+    /// pairing o sesión Apple ID; se intenta una vez por activación.
+    func ensureBundledAppsInstalled() {
+        guard settings.autoRestoreBundledApps,
+              pairingPath != nil,
+              loginInfo != nil || hasKeychainCredentials,
+              !isBusy,
+              !hasCheckedBundledRestoreOnThisActivation else { return }
+        hasCheckedBundledRestoreOnThisActivation = true
+        let missing = BundledAppCatalog.defsNeedingRestore(in: installedApps)
+        guard !missing.isEmpty else { return }
+        Task {
+            for def in missing {
+                await installBundledApp(def, interactive2FA: false)
+            }
+        }
+    }
+
+    /// Instala (o reinstala) una app incluida con el flujo nativo completo on-device:
+    /// firma `isideload` + AFC + `installation_proxy`, misma identidad `{bundle}.{team}`
+    /// que deja el daemon de la PC. Tras el éxito queda con renovación automática activa.
+    func installBundledApp(_ def: BundledAppDef, interactive2FA: Bool) async {
+        guard let staged = stageBundledIPA(def) else {
+            self.errorMessage = "El IPA incluido \(def.ipaBundleFileName) no está en el bundle de AppLoader."
+            return
+        }
+        let meta = try? RustBridge.inspectIPA(path: staged.path)
+        let bundleId = meta?.bundleId ?? def.sourceBundleId
+        let outcome = await performSerializedInstallOrRenewal(
+            ipaPath: staged.path,
+            bundleIdHint: bundleId,
+            appNameHint: meta?.appName ?? def.displayName,
+            versionHint: meta?.displayVersion ?? "1.0",
+            increasedMemoryLimit: false,
+            isRenewal: false,
+            isSelfApp: false,
+            allowInteractive2FA: interactive2FA
+        )
+        switch outcome {
+        case .success(let name):
+            // Las incluidas se firman solas: autoriza su renovación individual
+            // (la primera instalación la crea con `autoRenewAuthorized` en false).
+            self.setAppAutoRenewAuthorized(bundleId: bundleId, authorized: true)
+            self.statusMessage = "\(name) incluida instalada con renovación automática activa."
+        case .failure(let reason):
+            self.errorMessage = "No se pudo restaurar \(def.displayName): \(reason)"
         }
     }
 

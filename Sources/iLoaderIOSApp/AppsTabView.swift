@@ -348,10 +348,17 @@ struct AppsTabView: View {
             } else {
                 VStack(spacing: ALSpacing.sm) {
                     ForEach(filteredNativeApps) { app in
+                        let bundledDef = BundledAppCatalog.def(forRecord: app)
                         InstalledAppCard(
                             app: app,
                             autoRenewalGlobalEnabled: vm.renewalSettings.enabled,
                             isBusy: vm.isBusy,
+                            bundledDef: bundledDef,
+                            onReinstallBundled: bundledDef == nil ? nil : {
+                                if let def = bundledDef {
+                                    Task { await vm.installBundledApp(def, interactive2FA: true) }
+                                }
+                            },
                             onRefresh: { vm.refreshInstalledApp(app) },
                             onToggleAutoRenew: { authorized in
                                 vm.setAppAutoRenewAuthorized(bundleId: app.bundleId, authorized: authorized)
@@ -638,6 +645,8 @@ private struct InstalledAppCard: View {
     let app: InstalledAppRecord
     let autoRenewalGlobalEnabled: Bool
     let isBusy: Bool
+    let bundledDef: BundledAppDef?
+    let onReinstallBundled: (() -> Void)?
     let onRefresh: () -> Void
     let onToggleAutoRenew: (Bool) -> Void
     let onAttachSelfIpa: () -> Void
@@ -669,6 +678,18 @@ private struct InstalledAppCard: View {
                         .frame(minHeight: ALSpacing.touchMin)
                 }
                 .buttonStyle(.bordered)
+            }
+
+            if let onReinstallBundled {
+                Button {
+                    onReinstallBundled()
+                } label: {
+                    Label("Reinstalar incluida (firma on-device)", systemImage: "arrow.down.app")
+                        .font(.caption.weight(.medium))
+                        .frame(minHeight: ALSpacing.touchMin)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isBusy)
             }
 
             Divider()
@@ -732,6 +753,9 @@ private struct InstalledAppCard: View {
                 ALTag(text: ExecutionModality.native.shortBadge)
                 if app.isSelfApp {
                     ALTag(text: "Host")
+                }
+                if bundledDef != nil {
+                    ALTag(text: "Incluida")
                 }
             }
             Text("\(app.bundleId) · v\(app.version)")

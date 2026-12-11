@@ -353,18 +353,42 @@ public struct SideloadSettings: Codable, Equatable, Sendable {
     public var autoRevokeMaxCerts: Bool
     public var increasedMemoryLimit: Bool
     public var savedEmail: String
+    /// Restaurar automáticamente las apps incluidas en el IPA (p. ej. WDA) cuando
+    /// falten en la biblioteca. Requiere pairing y sesión Apple ID; el intento es
+    /// silencioso si no se cumplen los requisitos.
+    public var autoRestoreBundledApps: Bool
 
     public init(
         anisetteUrl: String = "https://mac-ani.jkcoxson.com",
         hostIp: String = "10.7.0.1",
         autoRevokeMaxCerts: Bool = false,
         increasedMemoryLimit: Bool = false,
-        savedEmail: String = ""
+        savedEmail: String = "",
+        autoRestoreBundledApps: Bool = true
     ) {
         self.anisetteUrl = anisetteUrl
         self.hostIp = hostIp
         self.autoRevokeMaxCerts = autoRevokeMaxCerts
         self.increasedMemoryLimit = increasedMemoryLimit
         self.savedEmail = savedEmail
+        self.autoRestoreBundledApps = autoRestoreBundledApps
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case anisetteUrl, hostIp, autoRevokeMaxCerts, increasedMemoryLimit, savedEmail
+        case autoRestoreBundledApps
+    }
+
+    /// Decodificación tolerante: un `iloader_state.json` previo sin la clave
+    /// `autoRestoreBundledApps` (o sin cualquier clave futura) conserva el resto.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.anisetteUrl = try c.decodeIfPresent(String.self, forKey: .anisetteUrl)
+            ?? "https://mac-ani.jkcoxson.com"
+        self.hostIp = try c.decodeIfPresent(String.self, forKey: .hostIp) ?? "10.7.0.1"
+        self.autoRevokeMaxCerts = try c.decodeIfPresent(Bool.self, forKey: .autoRevokeMaxCerts) ?? false
+        self.increasedMemoryLimit = try c.decodeIfPresent(Bool.self, forKey: .increasedMemoryLimit) ?? false
+        self.savedEmail = try c.decodeIfPresent(String.self, forKey: .savedEmail) ?? ""
+        self.autoRestoreBundledApps = try c.decodeIfPresent(Bool.self, forKey: .autoRestoreBundledApps) ?? true
     }
 }

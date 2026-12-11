@@ -39,6 +39,8 @@
 | **LC-12** | Auditoría de exposición de credenciales | **DEMONSTRATED** | Corrida física #2 (`30fe2cf`, 2026-12-01 17:01): `sandboxBlocked: true` (`errno=1: Operation not permitted`) y `keychainBlocked: true` (`Keychain OSStatus=-25300; sealedFile=BLOCKED (errno=1: Operation not permitted)`) dentro de `LiveProcess.appex`. |
 | **LC-13** | Instalación inicial documentada y operaciones posteriores sin computadora | **INFERRED** | Documentado en `GUIA.md`; operaciones sin PC demostradas en `baseline-native-v0`. Pendiente ciclo completo con modo Contenedor. |
 | **LC-14** | IPA final y cumplimiento de licencias | **INFERRED** | `THIRD_PARTY_NOTICES.md` y auditoría AGPL-3.0 documentados; pendiente cerrar LC-04..LC-12 para emitir la IPA final verificada. |
+| **LC-15** | App incluida (WDA) integrada en el IPA | **INFERRED** | `bundledapps/WDA-unsigned.ipa` (SHA-256 `cc6cebffd2e30579962ffde1294c724559f50ae15e8f1a9908ec1180ae952076`, procedencia iphone-control) inyectado al `.app` por `scripts/build-ipa.sh` en ambas variantes; `BundledAppCatalog` + restauración on-device implementados; **26/26 Swift + 56/1 Rust PASS en host**. Pendiente: verificación física del IPA en dispositivo. |
+| **LC-16** | Restauración on-device de la incluida sin PC | **NOT_DEMONSTRATED** | Flujo físico pendiente (corrida #4): borrar WDA en el teléfono → abrir AppLoader → firma isideload + installation_proxy on-device → record con renovación automática activa → iphone-control (daemon) la lanza con la identidad `{bundle}.{team}`. |
 
 ## Frontera de seguridad y limitaciones documentadas
 

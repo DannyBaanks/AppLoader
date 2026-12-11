@@ -11,6 +11,17 @@ cd "$ROOT_DIR"
 
 ENABLE_CONTAINER="${APPLOADER_ENABLE_CONTAINER:-1}"
 
+# Apps incluidas: copia bundledapps/*.ipa dentro del .app ya extraído en $APP_BUNDLE.
+# Viajan sueltas junto al binario; AppLoader las firma/instala on-device (BundledAppCatalog).
+inject_bundled_apps() {
+    local bundled
+    for bundled in "$ROOT_DIR"/bundledapps/*.ipa; do
+        [ -e "$bundled" ] || continue
+        cp -f "$bundled" "$APP_BUNDLE/"
+        echo "    + app incluida: $(basename "$bundled")"
+    done
+}
+
 LIB_PATH="$ROOT_DIR/rust-core/target/aarch64-apple-ios/release/libiloader_ios_core.a"
 if [[ ! -f "$LIB_PATH" || "${REBUILD_RUST:-0}" == "1" ]]; then
     "$ROOT_DIR/scripts/build-rust-ios.sh"
@@ -59,6 +70,8 @@ if [[ "$ENABLE_CONTAINER" == "1" ]]; then
     cp "$ROOT_DIR/build/livecontainer/TestJITLess.dylib" "$APP_BUNDLE/Frameworks/"
     cp -R "$ROOT_DIR/build/livecontainer/LiveProcess.appex" "$APP_BUNDLE/PlugIns/"
 
+    inject_bundled_apps
+
     OUT_IPA="$ROOT_DIR/xtool/AppLoader.ipa"
     rm -f "$OUT_IPA"
     (cd "$STAGE_DIR" && zip -qry "$OUT_IPA" Payload)
@@ -69,8 +82,26 @@ if [[ "$ENABLE_CONTAINER" == "1" ]]; then
     sha256sum "$OUT_IPA"
     ls -lh "$OUT_IPA"
 else
+    STAGE_DIR="$ROOT_DIR/build/stage_ipa_native"
+    rm -rf "$STAGE_DIR"
+    mkdir -p "$STAGE_DIR"
+    unzip -q "$RAW_IPA" -d "$STAGE_DIR"
+
+    APP_BUNDLE="$(find "$STAGE_DIR/Payload" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+    if [[ -z "$APP_BUNDLE" ]]; then
+        echo "ERROR: No Payload/*.app found inside $RAW_IPA" >&2
+        exit 1
+    fi
+    rm -rf "$APP_BUNDLE/_CodeSignature"
+
+    inject_bundled_apps
+
     OUT_IPA="$ROOT_DIR/xtool/AppLoader-NativeOnly.ipa"
-    cp "$RAW_IPA" "$OUT_IPA"
+    rm -f "$OUT_IPA"
+    (cd "$STAGE_DIR" && zip -qry "$OUT_IPA" Payload)
+    cp "$OUT_IPA" "$RAW_IPA"
+    rm -rf "$STAGE_DIR"
+
     echo "==> Native-only AppLoader IPA packaged:"
     sha256sum "$OUT_IPA"
     ls -lh "$OUT_IPA"

@@ -39,13 +39,24 @@ En la pestaña **Apps**:
 - **Apps Nativas:** muestran vencimiento real del perfil, botón **Renovar** (Fast Refresh ~2s vía `misagent`) y autorización individual de renovación automática (opt-in).
 - **Apps Contenidas:** muestran estado del runtime, firma JIT-less y tamaño. Pulsa **Abrir** para lanzarlas dentro de `LiveProcess`, o el menú `•••` para **Refirmar**, **Actualizar IPA conservando datos**, **Exportar respaldo de datos (.zip)** o **Eliminar** (con opción de conservar o borrar datos).
 
-## 5. Diagnósticos de verificación (LC-04 y LC-12)
+## 5. Apps incluidas (p. ej. WebDriverAgent)
+
+Algunas apps viajan **dentro del IPA de AppLoader** (`bundledapps/`, ver su `README.md`) y se gestionan solas desde el teléfono:
+
+- **WebDriverAgent (WDA):** el servidor de control de UI que usa `iphone-control` (el daemon de la PC). Si el teléfono la pierde — la borraste, se venció, la reinstalaste desde la PC con otro certificado — AppLoader la reinstala **en segundos, sin PC**.
+- **Restauración automática:** al abrir AppLoader, si WDA falta en la biblioteca (y hay emparejamiento con sesión Apple ID), se firma e instala on-device sola y queda con su renovación automática activa. Se intenta una vez por activación; puedes desactivarla en **Ajustes → Apps incluidas en el IPA**.
+- **Reinstalación manual:** en **Apps**, la card de WDA muestra el badge **Incluida** y el botón **Reinstalar incluida** para forzarla a mano.
+- **Identidad estable:** la firma on-device usa la MISMA convención que el daemon (`{bundle}.{team}`, p. ej. `…xctrunner.P6WK54T96J`), así que ambas vías reinstalan sobre la misma app, conservando datos; el daemon de la PC la encuentra igual.
+- **Nota de confianza:** la primera firma con un certificado nuevo puede pedirte confiar de nuevo el perfil en **Ajustes → General → VPN y gestión de dispositivos**; también puede aparecer el prompt de **"Enable UI Automation"** (passcode del teléfono) — es normal una sola vez por certificado.
+- **Renovación:** WDA queda en la cola de renovación automática como cualquier app nativa (Fast Refresh `misagent` ~2 s, perfil de 7 días). El daemon de la PC ya no necesita re-firmarla; si ambos firman, el último en firmar reemplaza al otro (mismo Apple ID, misma app, sin pérdida de datos).
+
+## 6. Diagnósticos de verificación (LC-04 y LC-12)
 
 En **Ajustes → Runtime Contenedor (LiveContainer)**:
 - **Probar modo JIT-less (LC-04):** firma `TestJITLess.dylib` con el motor Rust y valida que `dlopen` ejecuta su constructor sin JIT.
 - **Auditar aislamiento de credenciales (LC-12):** lanza `LiveProcess.appex` en modo sonda para comprobar empíricamente en tu iPhone que el proceso invitado tiene otro PID y queda bloqueado al intentar leer `Documents/iLoaderIOS` y el Keychain de Apple ID.
 
-## 6. Limitaciones conocidas
+## 7. Limitaciones conocidas
 
 - Las apps contenidas comparten separación lógica de datos (`Data/Application/<UUID>` + slot Keychain), no son máquinas virtuales ni sandboxes independientes entre sí.
 - No soportan notificaciones push remotas, widgets de SpringBoard ni binarios cifrados con FairPlay DRM.

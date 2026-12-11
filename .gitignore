@@ -9,3 +9,4 @@ xtool/
 *.app
 rust-core/target/
 .DS_Store
+/.isymcp-duet

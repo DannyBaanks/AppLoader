@@ -109,9 +109,16 @@ final class AppViewModel: ObservableObject {
         let rustStorage = baseDir.appendingPathComponent("rust-storage", isDirectory: true)
         try? FileManager.default.createDirectory(at: rustStorage, withIntermediateDirectories: true)
 
+        // initialize va primero y solo: si cualquier otra llamada falla antes, Rust usa
+        // su storage de respaldo en /tmp y no ve rust-storage/ (ni shared_identity/).
         do {
-            self.coreVersion = try RustBridge.version()
             _ = try RustBridge.initialize(storageDir: rustStorage.path)
+        } catch {
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
+        }
+        self.coreVersion = (try? RustBridge.version()) ?? self.coreVersion
+
+        do {
             self.loginInfo = try RustBridge.loggedInAs()
             if let p = pairingPath, FileManager.default.fileExists(atPath: p) {
                 self.pairingSummary = try? RustBridge.inspectPairing(path: p)

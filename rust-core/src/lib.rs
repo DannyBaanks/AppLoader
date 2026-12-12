@@ -180,6 +180,39 @@ pub fn adopt_shared_identity(storage: &Path, email: &str) -> Result<Option<Strin
     Ok(Some(machine))
 }
 
+/// Builds anteriores decodificaban mal `iloader_version` y nunca llegaban a `iloader_init`,
+/// así que isideload guardó llave/anisette en el respaldo de `/tmp`. Copia (sin borrar el
+/// origen) lo que falte en el storage real: `anisette_state` y las carpetas `{sha256(email)}`.
+/// Nunca sobrescribe; `staging` y `last_sign_error.txt` no se copian.
+pub fn migrate_fallback_storage(from: &Path, to: &Path) -> Result<usize, String> {
+    fn copy_tree(src: &Path, dst: &Path, n: &mut usize) -> std::io::Result<()> {
+        if src.is_dir() {
+            fs::create_dir_all(dst)?;
+            for e in fs::read_dir(src)? {
+                let e = e?;
+                copy_tree(&e.path(), &dst.join(e.file_name()), n)?;
+            }
+        } else if !dst.exists() {
+            fs::copy(src, dst)?;
+            *n += 1;
+        }
+        Ok(())
+    }
+    if from == to || !from.is_dir() {
+        return Ok(0);
+    }
+    let mut n = 0;
+    for e in fs::read_dir(from).map_err(|e| e.to_string())? {
+        let e = e.map_err(|e| e.to_string())?;
+        let name = e.file_name().to_string_lossy().to_string();
+        let is_hash = name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        if name == "anisette_state" || is_hash {
+            copy_tree(&e.path(), &to.join(&name), &mut n).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(n)
+}
+
 fn make_storage() -> Result<Box<dyn SideloadingStorage>, String> {
     Ok(Box::new(FsStorage::new(get_storage_dir()?)))
 }
@@ -793,6 +826,7 @@ pub extern "C" fn iloader_init(storage_dir: *const c_char) -> *mut c_char {
         let dir = cstr_to_string(storage_dir, "storage_dir")?;
         let path = PathBuf::from(&dir);
         fs::create_dir_all(&path).map_err(|e| format!("No se pudo crear storage_dir: {e}"))?;
+        let _ = migrate_fallback_storage(&std::env::temp_dir().join("iloader-ios-storage"), &path);
         let mut guard = state().lock().map_err(|_| "State lock poisoned".to_string())?;
         guard.storage_dir = Some(path);
         let _ = runtime()?;
@@ -2536,6 +2570,29 @@ mod tests {
         // Idempotente: un IPA ya normalizado no se vuelve a reescribir.
         assert!(normalize_xctest_plugin_ids(&out, &tmp.join("again")).unwrap().is_none());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Copia del respaldo /tmp al storage real: solo lo que falta, sin borrar el origen.
+    #[test]
+    fn migrates_fallback_storage_without_overwriting() {
+        let base = std::env::temp_dir().join(format!("iloader_migr_{}", std::process::id()));
+        let (from, to) = (base.join("from"), base.join("to"));
+        let h = "a".repeat(64);
+        fs::create_dir_all(from.join(&h)).unwrap();
+        fs::create_dir_all(from.join("staging")).unwrap();
+        fs::write(from.join(&h).join("key"), b"old").unwrap();
+        fs::write(from.join("anisette_state"), b"ani").unwrap();
+        fs::write(from.join("last_sign_error.txt"), b"x").unwrap();
+        fs::create_dir_all(to.join("shared_identity")).unwrap();
+        assert_eq!(migrate_fallback_storage(&from, &to).unwrap(), 2);
+        assert_eq!(fs::read(to.join(&h).join("key")).unwrap(), b"old");
+        assert!(!to.join("staging").exists() && !to.join("last_sign_error.txt").exists());
+        fs::write(to.join("anisette_state"), b"new").unwrap();
+        assert_eq!(migrate_fallback_storage(&from, &to).unwrap(), 0);
+        assert_eq!(fs::read(to.join("anisette_state")).unwrap(), b"new");
+        assert!(from.join(&h).join("key").exists());
+        assert_eq!(migrate_fallback_storage(&base.join("nope"), &to).unwrap(), 0);
+        fs::remove_dir_all(&base).ok();
     }
 
     /// La identidad del daemon (key.pem PKCS#8 + «AltStore») queda como la llave de

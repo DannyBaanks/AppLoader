@@ -46,8 +46,17 @@ enum RustBridge {
         return String(cString: ptr)
     }
 
+    private struct CoreVersion: Decodable {
+        let version: String
+        let engine: String
+    }
+
+    /// `iloader_version` devuelve `{version, engine}`, no un String: decodificarlo como
+    /// String fallaba y, como iba antes de `initialize`, Rust se quedaba sin storage_dir
+    /// y guardaba llave, anisette y sesión en `/tmp/iloader-ios-storage` (iOS lo purga).
     static func version() throws -> String {
-        try ApiEnvelope<String>.decode(takeString(iloader_version()))
+        let v = try ApiEnvelope<CoreVersion>.decode(takeString(iloader_version()))
+        return "\(v.version) (\(v.engine))"
     }
 
     static func initialize(storageDir: String) throws -> String {

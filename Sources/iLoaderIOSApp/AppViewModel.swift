@@ -778,9 +778,15 @@ final class AppViewModel: ObservableObject {
 
     /// Botón «Renovar todas ahora»: renueva en serie todas las apps con IPA disponible,
     /// dejando el propio iLoader al final para no interrumpir el lote.
+    /// Las apps incluidas que falten (p. ej. WDA borrada del teléfono) se restauran ANTES
+    /// del lote: si no, solo se enteraban en la siguiente activación y el botón parecía
+    /// renovar únicamente AppLoader.
     func renewAllNow() {
         let targets = RenewalPlanner.orderForExecution(installedApps)
-        guard !targets.isEmpty else {
+        let missingBundled = settings.autoRestoreBundledApps
+            ? BundledAppCatalog.defsNeedingRestore(in: installedApps)
+            : []
+        guard !targets.isEmpty || !missingBundled.isEmpty else {
             self.statusMessage = "No hay aplicaciones registradas para renovar."
             return
         }
@@ -789,9 +795,21 @@ final class AppViewModel: ObservableObject {
             var succeeded = 0
             var failedMessages: [String] = []
 
+            for def in missingBundled {
+                await self.installBundledApp(def, interactive2FA: true)
+            }
+
             for app in targets {
+                // Una incluida se renueva desde su IPA dentro de AppLoader si la copia
+                // de trabajo ya no existe.
+                var ipaPath = app.ipaLocalPath
+                if let def = BundledAppCatalog.def(forRecord: app),
+                   !FileManager.default.fileExists(atPath: ipaPath),
+                   let staged = self.stageBundledIPA(def) {
+                    ipaPath = staged.path
+                }
                 let res = await self.performSerializedInstallOrRenewal(
-                    ipaPath: app.ipaLocalPath,
+                    ipaPath: ipaPath,
                     bundleIdHint: app.bundleId,
                     appNameHint: app.appName,
                     versionHint: app.version,

@@ -111,6 +111,20 @@ fn get_storage_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Guarda el error completo de firma (con toda la cadena de contexto de rootcause) en
+/// `<storage>/last_sign_error.txt`: la alerta de la UI lo trunca y el syslog no lleva los
+/// logs de Rust. Devuelve `msg` (lo que ve la UI) para propagarlo.
+fn record_sign_error(msg: String, full: &str) -> String {
+    if let Ok(dir) = get_storage_dir() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = fs::write(dir.join("last_sign_error.txt"), format!("unix={stamp}\n{msg}\n\n{full}\n"));
+    }
+    msg
+}
+
 fn make_storage() -> Result<Box<dyn SideloadingStorage>, String> {
     Ok(Box::new(FsStorage::new(get_storage_dir()?)))
 }
@@ -432,6 +446,96 @@ pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
         extension_names,
         is_encrypted_fairplay,
     })
+}
+
+/// isideload 0.5.2 (`Application::update_bundle_id`) exige que todo bundle de `PlugIns/`
+/// tenga un CFBundleIdentifier prefijado por el de la app principal, y si no aborta con
+/// `Extension … is not part of the main app bundle identifier`. Los `.xctest` de los runners
+/// XCTest (WebDriverAgentRunner-Runner: app `com.facebook.WebDriverAgentRunner.xctrunner`,
+/// test bundle `com.facebook.WebDriverAgentRunner`) no lo cumplen nunca. XCTest localiza el
+/// `.xctest` por ruta (`testBundleURL`), no por ID, así que reescribir su ID a
+/// `{main}.{nombre}` es inocuo. Solo toca `.xctest`; los `.appex` ajenos siguen fallando
+/// (cambiarles el ID sí rompe apps reales).
+///
+/// Devuelve `Some(ruta)` con un IPA nuevo en `out_dir` si hubo que reescribir algo,
+/// `None` si el IPA ya era aceptable (se firma el original).
+pub fn normalize_xctest_plugin_ids(ipa: &Path, out_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let file = fs::File::open(ipa).map_err(|e| format!("Cannot open IPA: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid IPA archive: {e}"))?;
+
+    let read_plist = |archive: &mut ZipArchive<fs::File>, name: &str| -> Result<plist::Dictionary, String> {
+        let mut entry = archive.by_name(name).map_err(|e| format!("ZIP entry {name}: {e}"))?;
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut buf).map_err(|e| format!("read {name}: {e}"))?;
+        plist::from_bytes::<plist::Dictionary>(&buf).map_err(|e| format!("plist {name}: {e}"))
+    };
+
+    let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+    let Some(main_plist) = names.iter().find(|n| {
+        let p: Vec<&str> = n.split('/').collect();
+        p.len() == 3 && p[0] == "Payload" && p[1].ends_with(".app") && p[2] == "Info.plist"
+    }) else {
+        return Ok(None);
+    };
+    let app = main_plist.split('/').nth(1).unwrap_or_default().to_string();
+    let main_id = read_plist(&mut archive, main_plist)?
+        .get("CFBundleIdentifier")
+        .and_then(|v| v.as_string())
+        .map(str::to_string)
+        .ok_or_else(|| "El Info.plist principal no tiene CFBundleIdentifier".to_string())?;
+
+    let mut rewrites: Vec<(String, Vec<u8>)> = Vec::new();
+    for name in &names {
+        let p: Vec<&str> = name.split('/').collect();
+        if !(p.len() == 5
+            && p[0] == "Payload"
+            && p[1] == app
+            && p[2] == "PlugIns"
+            && p[3].ends_with(".xctest")
+            && p[4] == "Info.plist")
+        {
+            continue;
+        }
+        let mut dict = read_plist(&mut archive, name)?;
+        let Some(id) = dict.get("CFBundleIdentifier").and_then(|v| v.as_string()).map(str::to_string) else {
+            continue;
+        };
+        if id.starts_with(&format!("{main_id}.")) {
+            continue;
+        }
+        let stem: String = p[3]
+            .trim_end_matches(".xctest")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+            .collect();
+        dict.insert("CFBundleIdentifier".into(), plist::Value::String(format!("{main_id}.{stem}")));
+        let mut out = Vec::new();
+        plist::to_writer_xml(&mut out, &dict).map_err(|e| format!("plist write {name}: {e}"))?;
+        rewrites.push((name.clone(), out));
+    }
+    if rewrites.is_empty() {
+        return Ok(None);
+    }
+
+    fs::create_dir_all(out_dir).map_err(|e| format!("Cannot create staging dir: {e}"))?;
+    let out_path = out_dir.join("iLoaderNormalized.ipa");
+    let out_file = fs::File::create(&out_path).map_err(|e| format!("Cannot create IPA: {e}"))?;
+    let mut zip = ZipWriter::new(out_file);
+    for i in 0..archive.len() {
+        let entry = archive.by_index_raw(i).map_err(|e| format!("ZIP entry error: {e}"))?;
+        if let Some((name, data)) = rewrites.iter().find(|(n, _)| n == entry.name()) {
+            let opts = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .unix_permissions(0o644);
+            drop(entry);
+            zip.start_file(name, opts).map_err(|e| format!("zip start_file failed: {e}"))?;
+            std::io::Write::write_all(&mut zip, data).map_err(|e| format!("zip write failed: {e}"))?;
+        } else {
+            zip.raw_copy_file(entry).map_err(|e| format!("zip raw copy failed: {e}"))?;
+        }
+    }
+    zip.finish().map_err(|e| format!("zip finish failed: {e}"))?;
+    Ok(Some(out_path))
 }
 
 /// Empaqueta un directorio `<App>.app` firmado en un archivo `.ipa` (`Payload/<App>.app/...`).
@@ -1087,17 +1191,16 @@ pub extern "C" fn iloader_sign_ipa(
                 emit_progress(progress_cb, ctx, (p * 0.80).clamp(0.05, 0.85), "Firmando binarios y perfil…");
                 std::future::ready(())
             };
-            let (signed_app_dir, _special) = sl
-                .sign_app(
-                    PathBuf::from(&src),
-                    None,
-                    increased_memory_limit,
-                    Some(cb_fn),
-                    None,
-                    None,
-                )
-                .await
-                .map_err(|e| format!("Error al firmar IPA: {e}"))?;
+            let normalized = normalize_xctest_plugin_ids(Path::new(&src), &get_storage_dir()?.join("staging"))?;
+            let sign_src = normalized.clone().unwrap_or_else(|| PathBuf::from(&src));
+            let signed = sl
+                .sign_app(sign_src, None, increased_memory_limit, Some(cb_fn), None, None)
+                .await;
+            if let Some(p) = &normalized {
+                let _ = fs::remove_file(p);
+            }
+            let (signed_app_dir, _special) =
+                signed.map_err(|e| record_sign_error(format!("Error al firmar IPA: {e}"), &format!("{e:?}")))?;
 
             let expires_at = extract_app_dir_expiration(&signed_app_dir);
             emit_progress(progress_cb, ctx, 0.90, "Empaquetando IPA firmado…");
@@ -1180,17 +1283,23 @@ pub extern "C" fn iloader_install_ipa(
                 );
                 std::future::ready(())
             };
-            let (signed_app_dir, _special) = sl
+            let normalized = normalize_xctest_plugin_ids(Path::new(&src), &get_storage_dir()?.join("staging"))?;
+            let sign_src = normalized.clone().unwrap_or_else(|| PathBuf::from(&src));
+            let signed = sl
                 .sign_app(
-                    PathBuf::from(&src),
+                    sign_src,
                     None,
                     increased_memory_limit,
                     Some(cb_fn),
                     Some(&pairing_bytes),
                     Some(dev.udid.as_str()),
                 )
-                .await
-                .map_err(|e| format!("Error al firmar app: {e}"))?;
+                .await;
+            if let Some(p) = &normalized {
+                let _ = fs::remove_file(p);
+            }
+            let (signed_app_dir, _special) =
+                signed.map_err(|e| record_sign_error(format!("Error al firmar app: {e}"), &format!("{e:?}")))?;
 
             let expires_at = extract_app_dir_expiration(&signed_app_dir);
             emit_progress(progress_cb, ctx, 0.42, "Empaquetando IPA firmado…");
@@ -2316,6 +2425,60 @@ mod tests {
         let s = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
         iloader_free_string(ptr);
         serde_json::from_str(&s).unwrap()
+    }
+
+    fn bundled_wda_ipa() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundledapps/WDA-unsigned.ipa")
+    }
+
+    fn zip_entry(ipa: &Path, name: &str) -> Vec<u8> {
+        let mut a = ZipArchive::new(fs::File::open(ipa).unwrap()).unwrap();
+        let mut e = a.by_name(name).unwrap();
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut e, &mut buf).unwrap();
+        buf
+    }
+
+    /// LC-16: el `.xctest` de WDA tiene un ID fuera del prefijo de la app; isideload lo
+    /// rechaza en update_bundle_id. Tras normalizar, isideload lo acepta y el resto del IPA
+    /// queda byte a byte igual.
+    #[test]
+    fn wda_xctest_id_is_normalized_for_isideload() {
+        use isideload::sideload::application::Application;
+        let src = bundled_wda_ipa();
+        let tmp = std::env::temp_dir().join(format!("iloader_wda_norm_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        let main_id = "com.facebook.WebDriverAgentRunner.xctrunner";
+        let team_id = format!("{main_id}.P6WK54T96J");
+
+        let mut orig = Application::new(src.clone()).unwrap();
+        let err = orig.update_bundle_id(main_id, &team_id).unwrap_err();
+        assert!(format!("{err}").contains("not part of the main app bundle identifier"), "{err}");
+
+        let out = normalize_xctest_plugin_ids(&src, &tmp).unwrap().expect("debe reescribir");
+        let xc = "Payload/WebDriverAgentRunner-Runner.app/PlugIns/WebDriverAgentRunner.xctest/Info.plist";
+        let d: plist::Dictionary = plist::from_bytes(&zip_entry(&out, xc)).unwrap();
+        assert_eq!(
+            d.get("CFBundleIdentifier").and_then(|v| v.as_string()),
+            Some("com.facebook.WebDriverAgentRunner.xctrunner.WebDriverAgentRunner")
+        );
+
+        let mut a = ZipArchive::new(fs::File::open(&src).unwrap()).unwrap();
+        let names: Vec<String> = a.file_names().map(str::to_string).collect();
+        let b = ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        assert_eq!(b.len(), a.len());
+        for n in names.iter().filter(|n| n.as_str() != xc && !n.ends_with('/')) {
+            assert_eq!(zip_entry(&src, n), zip_entry(&out, n), "{n} cambió");
+        }
+
+        let mut norm = Application::new(out.clone()).unwrap();
+        norm.update_bundle_id(main_id, &team_id).unwrap();
+        assert_eq!(norm.bundle.bundle_identifier(), Some(team_id.as_str()));
+
+        // Idempotente: un IPA ya normalizado no se vuelve a reescribir.
+        assert!(normalize_xctest_plugin_ids(&out, &tmp.join("again")).unwrap().is_none());
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

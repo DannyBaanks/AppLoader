@@ -6,7 +6,7 @@
 # Con esto AppLoader usa la MISMA llave y el mismo nombre de máquina que el daemon
 # («AltStore», plume), así que isideload encuentra el certificado del daemon y no crea otro.
 #
-# Qué hace: copia por USB (house_arrest, pymobiledevice3) a
+# Qué hace: copia por USB (house_arrest, contenedor completo; --documents no sirve) a
 #   Documents/iLoaderIOS/rust-storage/shared_identity/{key.pem,machine_name.txt}
 # AppLoader la adopta en el siguiente inicio de sesión (Cuenta → cerrar sesión → entrar).
 # La llave nunca se imprime. La propia de AppLoader se conserva en el teléfono como key.own.
@@ -40,5 +40,5 @@ install -m 600 "$KEY" "$STAGE/shared_identity/key.pem"
 printf '%s\n' "$MACHINE_NAME" > "$STAGE/shared_identity/machine_name.txt"
 
 echo "==> team $TEAM, máquina «$MACHINE_NAME» → $BUNDLE_ID"
-pymobiledevice3 apps push --documents "$BUNDLE_ID" "$STAGE/shared_identity" "iLoaderIOS/rust-storage/"
+pymobiledevice3 apps push "$BUNDLE_ID" "$STAGE/shared_identity" "/Documents/iLoaderIOS/rust-storage/"
 echo "==> listo. En AppLoader: Cuenta → cerrar sesión → iniciar sesión, para adoptarla."

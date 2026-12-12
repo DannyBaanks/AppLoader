@@ -125,6 +125,61 @@ fn record_sign_error(msg: String, full: &str) -> String {
     msg
 }
 
+/// Nombre de máquina con el que AppLoader registra su certificado si no hay identidad compartida.
+const DEFAULT_MACHINE_NAME: &str = "iLoaderIOS";
+/// Carpeta (dentro del storage de Rust) donde la PC deja la identidad de firma compartida:
+/// `key.pem` (PKCS#8) y `machine_name.txt`. Ruta en el iPhone:
+/// `Documents/iLoaderIOS/rust-storage/shared_identity/`.
+const SHARED_IDENTITY_DIR: &str = "shared_identity";
+
+/// Nombre de máquina para buscar/crear el certificado: el de la identidad compartida si existe.
+fn signing_machine_name() -> String {
+    get_storage_dir()
+        .ok()
+        .and_then(|d| fs::read_to_string(d.join(SHARED_IDENTITY_DIR).join("machine_name.txt")).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_MACHINE_NAME.to_string())
+}
+
+/// Cuenta gratis = 2 certificados; con iloader, el daemon de la PC y AppLoader había 3
+/// firmadores revocándose entre sí. Si la PC dejó su identidad en `shared_identity/`,
+/// AppLoader adopta esa llave como la suya (isideload la guarda en `{sha256(email)}/key`,
+/// PKCS#8 DER) y usa el mismo nombre de máquina: `CertificateIdentity::retrieve` encuentra
+/// entonces el certificado del daemon y no pide uno nuevo. La llave propia anterior se
+/// conserva como `key.own` (no se borra). Devuelve el nombre de máquina adoptado.
+pub fn adopt_shared_identity(storage: &Path, email: &str) -> Result<Option<String>, String> {
+    use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey};
+    use sha2::{Digest, Sha256};
+    let dir = storage.join(SHARED_IDENTITY_DIR);
+    let Ok(pem) = fs::read_to_string(dir.join("key.pem")) else {
+        return Ok(None);
+    };
+    let machine = fs::read_to_string(dir.join("machine_name.txt"))
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "shared_identity/key.pem sin machine_name.txt".to_string())?;
+    let key = rsa::RsaPrivateKey::from_pkcs8_pem(&pem)
+        .map_err(|e| format!("shared_identity/key.pem no es una llave RSA PKCS#8: {e}"))?;
+    let der = key.to_pkcs8_der().map_err(|e| format!("PKCS#8 DER: {e}"))?;
+
+    let email_hash: String = Sha256::digest(email.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let key_dir = storage.join(&email_hash);
+    fs::create_dir_all(&key_dir).map_err(|e| format!("Cannot create key dir: {e}"))?;
+    let key_path = key_dir.join("key");
+    let current = fs::read(&key_path).ok();
+    if current.as_deref() != Some(der.as_bytes()) {
+        if let Some(old) = current
+            && !key_dir.join("key.own").exists()
+        {
+            fs::write(key_dir.join("key.own"), old).map_err(|e| format!("backup key.own: {e}"))?;
+        }
+        fs::write(&key_path, der.as_bytes()).map_err(|e| format!("write key: {e}"))?;
+    }
+    Ok(Some(machine))
+}
+
 fn make_storage() -> Result<Box<dyn SideloadingStorage>, String> {
     Ok(Box::new(FsStorage::new(get_storage_dir()?)))
 }
@@ -890,8 +945,10 @@ pub extern "C" fn iloader_login(
                 MaxCertsBehavior::Error
             };
 
+            let machine_name = adopt_shared_identity(&get_storage_dir()?, &email_s)?
+                .unwrap_or_else(signing_machine_name);
             let mut sideloader: AppSideloader = SideloaderBuilder::new(dev_session, email_s.clone())
-                .machine_name("iLoaderIOS".to_string())
+                .machine_name(machine_name)
                 .storage(storage_for_sideloader)
                 .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
                     ExtensionsBehavior::ReuseMain,
@@ -1916,7 +1973,7 @@ pub extern "C" fn iloader_sign_guest_bundle(
             let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
             let email = sl.get_email().to_string();
             let cert_identity = CertificateIdentity::retrieve(
-                "iLoaderIOS",
+                &signing_machine_name(),
                 &email,
                 sl.get_dev_session(),
                 &team,
@@ -1992,7 +2049,7 @@ pub extern "C" fn iloader_sign_macho_jitless(
             let team = sl.get_team().await.map_err(|e| format!("get_team: {e}"))?;
             let email = sl.get_email().to_string();
             let cert_identity = CertificateIdentity::retrieve(
-                "iLoaderIOS",
+                &signing_machine_name(),
                 &email,
                 sl.get_dev_session(),
                 &team,
@@ -2051,7 +2108,7 @@ pub extern "C" fn iloader_active_certificate_status() -> *mut c_char {
                 .map_err(|e| format!("list_all_development_certs: {e}"))?;
             let email = sl.get_email().to_string();
             match CertificateIdentity::retrieve(
-                "iLoaderIOS",
+                &signing_machine_name(),
                 &email,
                 sl.get_dev_session(),
                 &team,
@@ -2478,6 +2535,40 @@ mod tests {
 
         // Idempotente: un IPA ya normalizado no se vuelve a reescribir.
         assert!(normalize_xctest_plugin_ids(&out, &tmp.join("again")).unwrap().is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// La identidad del daemon (key.pem PKCS#8 + «AltStore») queda como la llave de
+    /// isideload para ese email; la propia se conserva como key.own; sin carpeta, None.
+    #[test]
+    fn adopts_shared_identity_from_pc() {
+        use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey};
+        use sha2::{Digest, Sha256};
+        let tmp = std::env::temp_dir().join(format!("iloader_shared_id_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let email = "someone@example.com";
+        assert_eq!(adopt_shared_identity(&tmp, email).unwrap(), None);
+
+        let hash: String = Sha256::digest(email.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        fs::create_dir_all(tmp.join(&hash)).unwrap();
+        fs::write(tmp.join(&hash).join("key"), b"own-key").unwrap();
+
+        let mut rng = rand::thread_rng();
+        let key = rsa::RsaPrivateKey::new(&mut rng, 1024).unwrap();
+        let pem = key.to_pkcs8_pem(Default::default()).unwrap();
+        let dir = tmp.join(SHARED_IDENTITY_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("key.pem"), pem.as_bytes()).unwrap();
+        fs::write(dir.join("machine_name.txt"), "AltStore\n").unwrap();
+
+        assert_eq!(adopt_shared_identity(&tmp, email).unwrap().as_deref(), Some("AltStore"));
+        let stored = fs::read(tmp.join(&hash).join("key")).unwrap();
+        assert_eq!(rsa::RsaPrivateKey::from_pkcs8_der(&stored).unwrap(), key);
+        assert_eq!(fs::read(tmp.join(&hash).join("key.own")).unwrap(), b"own-key");
+        // Idempotente: segunda vez no toca key.own.
+        assert_eq!(adopt_shared_identity(&tmp, email).unwrap().as_deref(), Some("AltStore"));
+        assert_eq!(fs::read(tmp.join(&hash).join("key.own")).unwrap(), b"own-key");
         let _ = fs::remove_dir_all(&tmp);
     }
 

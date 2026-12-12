@@ -25,9 +25,13 @@ lofty = "0.25"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp"] }
 base64 = "0.22"
 sha2 = "0.10"
+rsa = "0.9"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tracing = "0.1"
 rootcause = "0.12"
 
 [patch.crates-io]
 apple-codesign-quick = { path = "vendor/apple-codesign-quick" }
+
+[dev-dependencies]
+rand = "0.8"

@@ -207,19 +207,19 @@ struct YouTubeDownloadView: View {
                     store.resolveInput()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "bolt.fill")
-                        Text("Buscar / Cargar")
+                        Image(systemName: "magnifyingglass")
+                        Text("Buscar")
                             .font(.subheadline.weight(.bold))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background(ISyTheme.neonGreen, in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
                 }
                 .disabled(store.isLoadingList || store.inputQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 Toggle(isOn: $store.autoEnrichTags) {
-                    Text("Tags HD")
+                    Text("Completar datos")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(ISyTheme.textSecondary)
                 }
@@ -244,10 +244,10 @@ struct YouTubeDownloadView: View {
                 Image(systemName: store.oauthStatus.connected ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
                     .foregroundStyle(store.oauthStatus.connected ? ISyTheme.neonGreen : ISyTheme.electricPurple)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Cuenta YouTube (OAuth ISyCo)")
+                    Text("Tu cuenta de YouTube")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ISyTheme.textPrimary)
-                    Text(store.oauthStatus.connected ? "Tus Me gusta (LM) y playlists listos" : "Conecta tu Google para cargar Me gusta (LM) y playlists")
+                    Text(store.oauthStatus.connected ? "Tus Me gusta y playlists están listos" : "Conéctala para ver tus Me gusta y playlists")
                         .font(.caption2)
                         .foregroundStyle(ISyTheme.textSecondary)
                 }
@@ -257,12 +257,12 @@ struct YouTubeDownloadView: View {
                     Button(role: .destructive) {
                         store.disconnectOAuth()
                     } label: {
-                        Text("Salir")
+                        Text("Desconectar")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(ISyTheme.danger.opacity(0.16), in: Capsule())
-                            .foregroundStyle(ISyTheme.danger)
+                            .background(ISyTheme.surfaceElevated, in: Capsule())
+                            .foregroundStyle(ISyTheme.textPrimary)
                     }
                 } else if store.oauthStatus.hasConfig {
                     Button {
@@ -273,7 +273,7 @@ struct YouTubeDownloadView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(ISyTheme.neonGreen, in: Capsule())
-                            .foregroundStyle(.black)
+                            .foregroundStyle(.white)
                     }
                     .disabled(store.isLoggingIn)
                 } else {
@@ -439,7 +439,7 @@ struct YouTubeDownloadView: View {
                 Button {
                     store.selectAllNew(library: library)
                 } label: {
-                    Text("Selec. nuevas")
+                    Text("Elegir nuevas")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -473,7 +473,7 @@ struct YouTubeDownloadView: View {
                             store.selectedIds.isEmpty ? ISyTheme.surfaceElevated : ISyTheme.neonGreen,
                             in: Capsule()
                         )
-                        .foregroundStyle(store.selectedIds.isEmpty ? ISyTheme.textSecondary : .black)
+                        .foregroundStyle(store.selectedIds.isEmpty ? ISyTheme.textSecondary : .white)
                 }
                 .disabled(store.selectedIds.isEmpty || store.isDownloading)
             }

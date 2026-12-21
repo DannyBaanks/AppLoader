@@ -4,19 +4,23 @@ import AVFoundation
 import UIKit
 #endif
 
+/// Paleta de Música alineada con el resto de AppLoader (DesignTokens): fondos del sistema,
+/// texto primario/secundario y un solo color de acción (el acento de la app).
+/// Los nombres `neonGreen` / `electricPurple` se conservan para no tocar cada vista; ambos
+/// apuntan ahora al acento.
 public enum ISyTheme {
-    public static let background = Color(red: 0.035, green: 0.035, blue: 0.055) // #09090E
-    public static let surface = Color(red: 0.082, green: 0.082, blue: 0.118)    // #15151E
-    public static let surfaceElevated = Color(red: 0.125, green: 0.125, blue: 0.176)
-    public static let neonGreen = Color(red: 0.224, green: 1.0, blue: 0.533)  // #39FF88
-    public static let electricPurple = Color(red: 0.608, green: 0.361, blue: 1.0) // #9B5CFF
-    public static let textPrimary = Color.white
-    public static let textSecondary = Color(red: 0.62, green: 0.62, blue: 0.70)
-    public static let border = Color.white.opacity(0.08)
-    public static let danger = Color(red: 1.0, green: 0.34, blue: 0.38)
+    public static let background = Color(uiColor: .systemGroupedBackground)
+    public static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    public static let surfaceElevated = Color(uiColor: .tertiarySystemGroupedBackground)
+    public static let neonGreen = Color.accentColor
+    public static let electricPurple = Color.accentColor
+    public static let textPrimary = Color.primary
+    public static let textSecondary = Color.secondary
+    public static let border = Color(uiColor: .separator).opacity(0.45)
+    public static let danger = Color.red
 
     public static let accentGradient = LinearGradient(
-        colors: [neonGreen, electricPurple],
+        colors: [Color.accentColor, Color.accentColor],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
@@ -119,9 +123,9 @@ public struct ArtworkImageView: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    ISyTheme.electricPurple.opacity(0.45),
+                    ISyTheme.surfaceElevated,
                     ISyTheme.surface,
-                    ISyTheme.neonGreen.opacity(0.28)
+                    ISyTheme.surfaceElevated
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing

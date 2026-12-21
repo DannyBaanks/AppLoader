@@ -66,17 +66,11 @@ struct RootTabView: View {
                     }
                     .tag(2)
 
-                AccountTabView()
-                    .tabItem {
-                        Label("Cuenta", systemImage: "person.crop.circle.fill")
-                    }
-                    .tag(3)
-
                 SettingsTabView()
                     .tabItem {
                         Label("Ajustes", systemImage: "gearshape.fill")
                     }
-                    .tag(4)
+                    .tag(3)
             }
 
             if vm.isBusy {
@@ -88,7 +82,7 @@ struct RootTabView: View {
                             ProgressView()
                                 .scaleEffect(0.8)
                         }
-                        Text(vm.progressStage.isEmpty ? "Procesando…" : vm.progressStage)
+                        Text(vm.progressStage.isEmpty ? "Trabajando…" : vm.progressStage)
                             .font(.footnote.weight(.medium))
                             .lineLimit(2)
                         Spacer()
@@ -129,7 +123,7 @@ struct RootTabView: View {
             .interactiveDismissDisabled()
         }
         .alert(
-            "Error",
+            "No se pudo completar",
             isPresented: Binding(
                 get: { vm.errorMessage != nil },
                 set: { if !$0 { vm.errorMessage = nil } }
@@ -139,16 +133,23 @@ struct RootTabView: View {
         } message: {
             Text(vm.errorMessage ?? "")
         }
-        .alert(
-            "Listo",
-            isPresented: Binding(
-                get: { vm.statusMessage != nil },
-                set: { if !$0 { vm.statusMessage = nil } }
-            )
-        ) {
-            Button("Listo", role: .cancel) { vm.statusMessage = nil }
-        } message: {
-            Text(vm.statusMessage ?? "")
+        .overlay(alignment: .top) {
+            if let message = vm.statusMessage {
+                ALToast(text: message)
+                    .padding(.top, ALSpacing.sm)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { vm.statusMessage = nil }
+                    .id(message)
+            }
+        }
+        .animation(ALMotion.easeOut(reduceMotion: reduceMotion), value: vm.statusMessage)
+        .task(id: vm.statusMessage) {
+            // Los avisos de éxito se van solos; los errores siguen en alerta.
+            guard let shown = vm.statusMessage else { return }
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled, vm.statusMessage == shown {
+                vm.statusMessage = nil
+            }
         }
     }
 }
@@ -164,11 +165,11 @@ struct TwoFactorSheetView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("Apple requiere el código de verificación de 6 dígitos enviado a tus dispositivos de confianza o por SMS.")
+                    Text("Escribe el código de 6 dígitos que Apple mandó a tus dispositivos o por SMS.")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
-                Section("Código de verificación") {
+                Section {
                     TextField("123456", text: $code)
                         .keyboardType(.numberPad)
                         .font(.title2.monospacedDigit().weight(.semibold))
@@ -180,7 +181,7 @@ struct TwoFactorSheetView: View {
                     }
                 }
             }
-            .navigationTitle("Verificación 2FA")
+            .navigationTitle("Código de verificación")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

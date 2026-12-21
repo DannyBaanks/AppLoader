@@ -133,7 +133,7 @@ extension AppViewModel {
                 await MainActor.run {
                     self.isBusy = true
                     self.progressValue = 0.1
-                    self.progressStage = "\(meta.appName): verificando certificado activo…"
+                    self.progressStage = "\(meta.appName): revisando tu certificado…"
                     self.pendingJournal = OperationJournalEntry(
                         operationKind: existing == nil ? "container_import" : "container_update",
                         targetBundleId: meta.bundleId,
@@ -159,7 +159,7 @@ extension AppViewModel {
 
                 await MainActor.run {
                     self.progressValue = 0.28
-                    self.progressStage = "\(meta.appName): extrayendo IPA de forma atómica…"
+                    self.progressStage = "\(meta.appName): abriendo el .ipa…"
                     self.pendingJournal = OperationJournalEntry(
                         operationKind: existing == nil ? "container_import" : "container_update",
                         targetBundleId: meta.bundleId,
@@ -196,7 +196,7 @@ extension AppViewModel {
 
                 await MainActor.run {
                     self.progressValue = 0.55
-                    self.progressStage = "\(extracted.appName): parcheando ejecutable para LiveContainer…"
+                    self.progressStage = "\(extracted.appName): preparándola para AppLoader…"
                     self.pendingJournal = OperationJournalEntry(
                         operationKind: existing == nil ? "container_import" : "container_update",
                         targetBundleId: extracted.bundleId,
@@ -252,7 +252,7 @@ extension AppViewModel {
 
                 await MainActor.run {
                     self.progressValue = 0.78
-                    self.progressStage = "\(extracted.appName): firmando binarios para modo JIT-less…"
+                    self.progressStage = "\(extracted.appName): firmando…"
                     self.pendingJournal = OperationJournalEntry(
                         operationKind: existing == nil ? "container_import" : "container_update",
                         targetBundleId: extracted.bundleId,
@@ -319,8 +319,8 @@ extension AppViewModel {
                         }
                         self.lastKnownCertSerial = signed.certSerial
                         self.persistState()
-                        let verb = existing == nil ? "importada" : "actualizada (datos conservados)"
-                        self.statusMessage = "\(extracted.appName) \(verb) en Contenedor (\(signed.signedFilesCount) binario(s) firmados JIT-less)."
+                        let verb = existing == nil ? "lista dentro de AppLoader" : "actualizada; sus datos se conservaron"
+                        self.statusMessage = "\(extracted.appName) \(verb)."
 
                     case .failure(let err):
                         let human = ErrorTranslator.humanize(err.localizedDescription)
@@ -450,7 +450,7 @@ extension AppViewModel {
                 await MainActor.run {
                     self.isBusy = true
                     self.progressValue = 0.2
-                    self.progressStage = "\(record.appName): verificando sesión para refirmado JIT-less…"
+                    self.progressStage = "\(record.appName): revisando tu sesión…"
                 }
 
                 if let authErr = await self.ensureAuthenticatedForRenewal(allowInteractive2FA: true) {
@@ -465,7 +465,7 @@ extension AppViewModel {
 
                 await MainActor.run {
                     self.progressValue = 0.6
-                    self.progressStage = "\(record.appName): refirmando binarios (datos intactos)…"
+                    self.progressStage = "\(record.appName): firmando de nuevo (tus datos no se tocan)…"
                 }
 
                 let signRes: Result<GuestSignResult, Error> = await Task.detached {
@@ -492,7 +492,7 @@ extension AppViewModel {
                         }
                         self.lastKnownCertSerial = signed.certSerial
                         self.persistState()
-                        self.statusMessage = "\(record.appName) refirmada (\(signed.signedFilesCount) binarios) conservando sus datos."
+                        self.statusMessage = "\(record.appName) firmada de nuevo; sus datos se conservaron."
                     case .failure(let err):
                         let human = ErrorTranslator.humanize(err.localizedDescription)
                         if let idx = self.containerApps.firstIndex(where: { $0.bundleFolderName == record.bundleFolderName }) {
@@ -520,7 +520,7 @@ extension AppViewModel {
 
         isBusy = true
         progressValue = 0.35
-        progressStage = "Empaquetando respaldo de datos de \(record.appName)…"
+        progressStage = "Respaldando \(record.appName)…"
 
         Task.detached { [dataURL, destZip] in
             var coordError: NSError?
@@ -547,7 +547,7 @@ extension AppViewModel {
                     self.errorMessage = "Error generando respaldo: \(errMsg)"
                 } else {
                     self.lastExportedContainerBackupURL = destZip
-                    self.statusMessage = "Respaldo de datos de \(record.appName) listo para compartir."
+                    self.statusMessage = "Respaldo de \(record.appName) listo para compartir."
                 }
             }
         }
@@ -567,8 +567,8 @@ extension AppViewModel {
         }
         persistState()
         self.statusMessage = deleteData
-            ? "\(record.appName) y sus datos fueron eliminados del contenedor."
-            : "\(record.appName) eliminada del contenedor (datos conservados en \(record.dataUUID))."
+            ? "\(record.appName) y sus datos se eliminaron."
+            : "\(record.appName) se eliminó; sus datos se conservaron."
     }
 
     // MARK: - Diagnostics LC-04 (JIT-less) & LC-12 (Security Boundary Audit)

@@ -190,7 +190,7 @@ public struct NowPlayingView: View {
                                         .frame(width: 72, height: 72)
                                     Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
                                         .font(.title.weight(.bold))
-                                        .foregroundStyle(Color.black)
+                                        .foregroundStyle(Color.white)
                                 }
                             }
                             Button(action: { audio.nextTrack() }) {

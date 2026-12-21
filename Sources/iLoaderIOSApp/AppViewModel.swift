@@ -230,7 +230,7 @@ final class AppViewModel: ObservableObject {
                         settings: renewalSettings,
                         now: now
                     )
-                    self.statusMessage = "Autorrenovación de iLoader verificada tras reiniciar: el perfil real fue actualizado."
+                    self.statusMessage = "AppLoader se renovó correctamente."
                     if renewalSettings.notificationsEnabled {
                         NotificationManager.notifySelfRenewalConfirmed(appName: "iLoader")
                     }
@@ -267,7 +267,7 @@ final class AppViewModel: ObservableObject {
                 installedApps[idx].version = meta.displayVersion
                 persistState()
             }
-            self.statusMessage = "IPA de iLoader adjuntado (\(meta.formattedSize)). Ya puedes autorizar o ejecutar su autorrenovación."
+            self.statusMessage = "Copia del .ipa de AppLoader guardada (\(meta.formattedSize))."
         } catch {
             self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
@@ -338,7 +338,7 @@ final class AppViewModel: ObservableObject {
     func clearKeychainCredentials() {
         KeychainStore.clear()
         self.hasKeychainCredentials = false
-        self.statusMessage = "Credenciales eliminadas del Keychain."
+        self.statusMessage = "Contraseña guardada eliminada."
     }
 
     // MARK: - Foreground Check
@@ -379,7 +379,7 @@ final class AppViewModel: ObservableObject {
             self.pairingSummary = summary
             self.deviceProbe = nil
             persistState()
-            self.statusMessage = "Pairing importado (\(summary.udid.prefix(12))…)"
+            self.statusMessage = "Emparejamiento agregado."
         } catch {
             self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
@@ -401,7 +401,7 @@ final class AppViewModel: ObservableObject {
         }
 
         isBusy = true
-        progressStage = "Conectando a lockdownd (\(hostIp))…"
+        progressStage = "Conectando con tu iPhone (\(hostIp))…"
         progressValue = 0.25
 
         Task.detached { [pairingPath, hostIp] in
@@ -439,7 +439,6 @@ final class AppViewModel: ObservableObject {
             self.selectedIpaURL = dest
             self.selectedIpaMeta = meta
             self.lastSignedIpaURL = nil
-            self.statusMessage = "IPA cargado: \(meta.appName) \(meta.displayVersion)"
         } catch {
             self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
         }
@@ -510,7 +509,7 @@ final class AppViewModel: ObservableObject {
             // Las incluidas se firman solas: autoriza su renovación individual
             // (la primera instalación la crea con `autoRenewAuthorized` en false).
             self.setAppAutoRenewAuthorized(bundleId: bundleId, authorized: true)
-            self.statusMessage = "\(name) incluida instalada con renovación automática activa."
+            self.statusMessage = "\(name) instalada; se renovará sola."
         case .failure(let reason):
             self.errorMessage = "No se pudo restaurar \(def.displayName): \(reason)"
         }
@@ -538,7 +537,7 @@ final class AppViewModel: ObservableObject {
         let autoRevoke = settings.autoRevokeMaxCerts
         isBusy = true
         progressValue = 0.2
-        progressStage = "Autenticando con Apple ID + Anisette…"
+        progressStage = "Iniciando sesión con tu Apple ID…"
 
         Task.detached { [weak self] in
             let result = Result {
@@ -640,7 +639,7 @@ final class AppViewModel: ObservableObject {
 
     func revokeCertificate(_ cert: CertInfo) {
         isBusy = true
-        progressStage = "Revocando certificado \(cert.serialNumber)…"
+        progressStage = "Revocando certificado…"
         progressValue = 0.5
         Task.detached { [serial = cert.serialNumber] in
             let res = Result { try RustBridge.revokeCertificate(serialNumber: serial) }
@@ -726,7 +725,7 @@ final class AppViewModel: ObservableObject {
                     switch res {
                     case .success(let signed):
                         self.lastSignedIpaURL = URL(fileURLWithPath: signed.signedIpaPath)
-                        self.statusMessage = "IPA firmado listo para exportar: \(signed.appName)"
+                        self.statusMessage = "\(signed.appName) firmada. Ya puedes compartir el .ipa."
                     case .failure(let err):
                         self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
                     }
@@ -752,7 +751,7 @@ final class AppViewModel: ObservableObject {
             await MainActor.run {
                 switch outcome {
                 case .success(let name):
-                    self.statusMessage = "\(name) instalada en el iPhone."
+                    self.statusMessage = "\(name) instalada en tu iPhone."
                 case .failure(let msg):
                     self.errorMessage = msg
                 }
@@ -775,7 +774,7 @@ final class AppViewModel: ObservableObject {
             await MainActor.run {
                 switch outcome {
                 case .success(let name):
-                    self.statusMessage = "\(name) renovada correctamente."
+                    self.statusMessage = "\(name) renovada."
                 case .failure(let msg):
                     self.errorMessage = msg
                 }
@@ -794,7 +793,7 @@ final class AppViewModel: ObservableObject {
             ? BundledAppCatalog.defsNeedingRestore(in: installedApps)
             : []
         guard !targets.isEmpty || !missingBundled.isEmpty else {
-            self.statusMessage = "No hay aplicaciones registradas para renovar."
+            self.statusMessage = "No hay apps para renovar."
             return
         }
 
@@ -835,7 +834,7 @@ final class AppViewModel: ObservableObject {
 
             await MainActor.run {
                 if failedMessages.isEmpty {
-                    self.statusMessage = "Renovación completada (\(succeeded)/\(targets.count) apps)."
+                    self.statusMessage = "Se renovaron \(succeeded) de \(targets.count) apps."
                 } else {
                     self.errorMessage = "Renovadas \(succeeded)/\(targets.count).\n" + failedMessages.joined(separator: "\n")
                 }
@@ -1013,7 +1012,7 @@ final class AppViewModel: ObservableObject {
             if isRenewal, let bid = bundleIdHint, !bid.isEmpty {
                 await MainActor.run {
                     self.progressValue = 0.35
-                    self.progressStage = "\(appNameHint ?? bid): renovando perfil vía misagent…"
+                    self.progressStage = "\(appNameHint ?? bid): renovando…"
                 }
                 let fastRes: Result<FastRefreshResult, Error> = await Task.detached {
                     Result {

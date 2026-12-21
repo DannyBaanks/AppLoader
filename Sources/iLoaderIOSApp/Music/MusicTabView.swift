@@ -91,26 +91,16 @@ struct MusicTabView: View {
     }
 
     private var sectionPicker: some View {
-        HStack(spacing: 8) {
+        Picker("Sección", selection: $section) {
             ForEach(MusicSection.allCases) { item in
-                let active = section == item
-                let badge = item == .downloaded && !library.tracks.isEmpty ? " (\(library.tracks.count))" : ""
-                Button {
-                    section = item
-                    if item == .downloaded {
-                        library.reloadLibrary()
-                    }
-                } label: {
-                    Text("\(item.rawValue)\(badge)")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            active ? ISyTheme.neonGreen : ISyTheme.surface,
-                            in: Capsule()
-                        )
-                        .foregroundStyle(active ? .black : ISyTheme.textPrimary)
-                }
+                let badge = item == .downloaded && !library.tracks.isEmpty ? " · \(library.tracks.count)" : ""
+                Text("\(item.rawValue)\(badge)").tag(item)
+            }
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: section) { newValue in
+            if newValue == .downloaded {
+                library.reloadLibrary()
             }
         }
     }
@@ -122,10 +112,10 @@ struct MusicTabView: View {
             Divider().overlay(ISyTheme.border)
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Listo para tu PWA de ISyMusic")
+                    Text("Pásalas a ISyMusic")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(ISyTheme.textPrimary)
-                    Text("Abre ISyMusic en Inicio → Importar → \(ytStore.activeDownloadFolderLabel)")
+                    Text("Abre ISyMusic › Importar › \(ytStore.activeDownloadFolderLabel)")
                         .font(.caption2)
                         .foregroundStyle(ISyTheme.textSecondary)
                         .lineLimit(2)
@@ -210,7 +200,7 @@ struct MusicTabView: View {
                     Button {
                         showMetadata = true
                     } label: {
-                        Label("Auto-etiquetar (HD)", systemImage: "wand.and.stars")
+                        Label("Completar datos", systemImage: "wand.and.stars")
                             .font(.caption.weight(.bold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)

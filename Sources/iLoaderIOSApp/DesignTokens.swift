@@ -141,3 +141,72 @@ struct ALSectionHeader: View {
         .accessibilityAddTraits(.isHeader)
     }
 }
+
+/// Icono neutro con iniciales para filas de apps (no hay icono real del bundle en la biblioteca).
+struct ALAppInitialsIcon: View {
+    let name: String
+    var size: CGFloat = 40
+
+    private var initials: String {
+        let words = name
+            .split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" })
+            .prefix(2)
+        let letters = words.compactMap { $0.first }.map { String($0) }.joined()
+        if letters.count >= 2 { return letters.uppercased() }
+        return String(name.prefix(2)).uppercased()
+    }
+
+    var body: some View {
+        Text(initials.isEmpty ? "?" : initials)
+            .font(.system(size: size * 0.36, weight: .semibold))
+            .foregroundStyle(ALColor.textPrimary)
+            .frame(width: size, height: size)
+            .background(ALColor.surfaceMuted, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Aviso breve que no bloquea la pantalla (los errores siguen usando alerta).
+struct ALToast: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: ALSpacing.sm) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(ALColor.accent)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(ALColor.textPrimary)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ALSpacing.lg)
+        .padding(.vertical, ALSpacing.md)
+        .background(.regularMaterial, in: ALShape.card)
+        .overlay(ALShape.card.strokeBorder(ALColor.separator, lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .padding(.horizontal, ALSpacing.lg)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// Botón ancho de acción (principal o secundaria) con altura táctil mínima.
+struct ALWideButtonLabel: View {
+    let title: String
+    var systemImage: String? = nil
+
+    var body: some View {
+        Group {
+            if let systemImage {
+                Label(title, systemImage: systemImage)
+            } else {
+                Text(title)
+            }
+        }
+        .font(.body.weight(.semibold))
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}

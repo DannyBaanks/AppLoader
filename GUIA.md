@@ -18,9 +18,11 @@ Esta guía explica cómo instalar, operar y validar **AppLoader** en tu iPhone c
 
 ## 2. Aprovisionamiento local sin PC (LocalDevVPN + Pairing)
 
-1. Importa tu archivo `.mobiledevicepairing` en **Ajustes → Archivo de emparejamiento**.
-2. Activa **LocalDevVPN** (con Wi-Fi encendido y Device IP `10.7.0.1`; también compatible con StosVPN/WireGuard loopback) y pulsa **Probar conexión con lockdownd**.
-3. En **Cuenta**, inicia sesión con tu Apple ID (Anisette v3 `https://mac-ani.jkcoxson.com`). Opcionalmente guarda credenciales en el **Keychain de iOS** para renovaciones oportunistas.
+Mientras falte algo, la pestaña **Apps** muestra **Prepara AppLoader** con los tres pasos y su botón:
+
+1. **Inicia sesión con tu Apple ID** (también en **Ajustes → Cuenta Apple**). El servidor Anisette v3 (`https://mac-ani.jkcoxson.com` por defecto) y guardar la contraseña en el **Keychain de iOS** están en **Opciones avanzadas**.
+2. **Agrega el emparejamiento**: tu archivo `.mobiledevicepairing` (también en **Ajustes → Emparejamiento**).
+3. **Conecta la VPN local**: activa **LocalDevVPN** (Wi-Fi encendido, Device IP `10.7.0.1`; también StosVPN/WireGuard loopback) y toca **Probar** (también en **Ajustes → VPN local**).
 
 ## 3. Importar aplicaciones (Nativa vs Contenedor)
 
@@ -28,31 +30,31 @@ En la pestaña **Instalar**:
 1. Selecciona un archivo `.ipa` desde **Archivos**.
 2. AppLoader inspecciona el paquete (Bundle ID, versión, iOS mínimo, extensiones, cifrado FairPlay) y evalúa la compatibilidad de cada modalidad.
 3. Elige explícitamente una acción (AppLoader nunca cambia de modalidad por su cuenta):
-   - **Firmar e instalar en este iPhone:** instalación nativa en SpringBoard.
-   - **Importar como aplicación contenida:** extrae de forma atómica en `Documents/AppLoaderContainer`, parchea `MH_EXECUTE → MH_DYLIB` (sin tweaks) y firma con tu certificado activo en modo JIT-less.
-   - **Solo firmar y exportar .ipa:** genera un `.ipa` firmado listo para compartir.
+   - **Instalar en este iPhone:** instalación nativa en SpringBoard.
+   - **Abrir dentro de AppLoader:** extrae de forma atómica en `Documents/AppLoaderContainer`, parchea `MH_EXECUTE → MH_DYLIB` (sin tweaks) y firma con tu certificado activo en modo JIT-less.
+   - **Más opciones → Solo firmar y exportar .ipa:** genera un `.ipa` firmado listo para compartir. Ahí mismo están **Más memoria para la app** y los **Detalles técnicos** (compatibilidad de cada modalidad).
 
 ## 4. Biblioteca unificada y gestión de Contenedores
 
 En la pestaña **Apps**:
-- Usa los filtros **Todas / Nativas / Contenedores / Renovar / Errores**.
-- **Apps Nativas:** muestran vencimiento real del perfil, botón **Renovar** (Fast Refresh ~2s vía `misagent`) y autorización individual de renovación automática (opt-in).
-- **Apps Contenidas:** muestran estado del runtime, firma JIT-less y tamaño. Pulsa **Abrir** para lanzarlas dentro de `LiveProcess`, o el menú `•••` para **Refirmar**, **Actualizar IPA conservando datos**, **Exportar respaldo de datos (.zip)** o **Eliminar** (con opción de conservar o borrar datos).
+- Filtra con **Todas / En tu iPhone / En AppLoader**. Si algo vence pronto aparece un aviso con **Renovar**.
+- **En tu iPhone (nativas):** cada fila muestra cuándo vence y el botón **Renovar** (Fast Refresh ~2s vía `misagent`). Toca la fila para la autorización individual de renovación automática (opt-in), el último intento y los detalles técnicos.
+- **Dentro de AppLoader (contenidas):** cada fila muestra si está lista y el botón **Abrir** (dentro de `LiveProcess`) o **Firmar** si hay que refirmarla. Toca la fila para **Volver a firmar**, **Actualizar con otro .ipa** (conserva datos), **Respaldar sus datos (.zip)** o **Eliminar** (con opción de conservar o borrar datos).
 
 ## 5. Apps incluidas (p. ej. WebDriverAgent)
 
 Algunas apps viajan **dentro del IPA de AppLoader** (`bundledapps/`, ver su `README.md`) y se gestionan solas desde el teléfono:
 
 - **WebDriverAgent (WDA):** el servidor de control de UI que usa `iphone-control` (el daemon de la PC). Si el teléfono la pierde — la borraste, se venció, la reinstalaste desde la PC con otro certificado — AppLoader la reinstala **en segundos, sin PC**.
-- **Restauración automática:** al abrir AppLoader, si WDA falta en la biblioteca (y hay emparejamiento con sesión Apple ID), se firma e instala on-device sola y queda con su renovación automática activa. Se intenta una vez por activación; puedes desactivarla en **Ajustes → Apps incluidas en el IPA**.
-- **Reinstalación manual:** en **Apps**, la card de WDA muestra el badge **Incluida** y el botón **Reinstalar incluida** para forzarla a mano.
+- **Restauración automática:** al abrir AppLoader, si WDA falta en la biblioteca (y hay emparejamiento con sesión Apple ID), se firma e instala on-device sola y queda con su renovación automática activa. Se intenta una vez por activación; puedes desactivarla en **Ajustes → Apps incluidas**.
+- **Reinstalación manual:** en **Apps**, toca la fila de WDA y usa **Reinstalar** para forzarla a mano.
 - **Identidad estable:** la firma on-device usa la MISMA convención que el daemon (`{bundle}.{team}`, p. ej. `…xctrunner.P6WK54T96J`), así que ambas vías reinstalan sobre la misma app, conservando datos; el daemon de la PC la encuentra igual.
 - **Nota de confianza:** la primera firma con un certificado nuevo puede pedirte confiar de nuevo el perfil en **Ajustes → General → VPN y gestión de dispositivos**; también puede aparecer el prompt de **"Enable UI Automation"** (passcode del teléfono) — es normal una sola vez por certificado.
 - **Renovación:** WDA queda en la cola de renovación automática como cualquier app nativa (Fast Refresh `misagent` ~2 s, perfil de 7 días). El daemon de la PC ya no necesita re-firmarla; si ambos firman, el último en firmar reemplaza al otro (mismo Apple ID, misma app, sin pérdida de datos).
 
 ## 6. Diagnósticos de verificación (LC-04 y LC-12)
 
-En **Ajustes → Runtime Contenedor (LiveContainer)**:
+En **Ajustes → Avanzado → Apps dentro de AppLoader (LiveContainer)**:
 - **Probar modo JIT-less (LC-04):** firma `TestJITLess.dylib` con el motor Rust y valida que `dlopen` ejecuta su constructor sin JIT.
 - **Auditar aislamiento de credenciales (LC-12):** lanza `LiveProcess.appex` en modo sonda para comprobar empíricamente en tu iPhone que el proceso invitado tiene otro PID y queda bloqueado al intentar leer `Documents/iLoaderIOS` y el Keychain de Apple ID.
 

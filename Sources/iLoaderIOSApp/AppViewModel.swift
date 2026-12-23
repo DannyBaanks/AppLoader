@@ -378,10 +378,10 @@ final class AppViewModel: ObservableObject {
 
         do {
             let dest = pairingDir.appendingPathComponent("device.mobiledevicepairing")
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
-            }
-            try FileManager.default.copyItem(at: pickedURL, to: dest)
+            // Leer antes de escribir: AppLoader comparte sus documentos en Archivos, así que el elegido
+            // puede ser el mismo archivo ya guardado y borrarlo primero lo perdería.
+            let contents = try Data(contentsOf: pickedURL)
+            try contents.write(to: dest, options: .atomic)
             let summary = try RustBridge.inspectPairing(path: dest.path)
             self.pairingPath = dest.path
             self.pairingSummary = summary

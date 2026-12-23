@@ -21,6 +21,14 @@ final class AppViewModel: ObservableObject {
     @Published var lastKnownCertSerial: String?
     @Published var hasKeychainCredentials: Bool = false
 
+    /// La sesión vive solo en memoria; con la contraseña guardada se reabre sola al renovar o instalar.
+    var hasUsableLogin: Bool { loginInfo != nil || hasKeychainCredentials }
+
+    var loginEmail: String? {
+        if let email = loginInfo?.email { return email }
+        return hasKeychainCredentials && !settings.savedEmail.isEmpty ? settings.savedEmail : nil
+    }
+
     @Published var loginInfo: LoginInfo?
     @Published var certificates: [CertInfo] = []
     @Published var appIdsPayload: AppIdsPayload?

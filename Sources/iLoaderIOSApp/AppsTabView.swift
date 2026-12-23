@@ -34,7 +34,7 @@ struct AppsTabView: View {
     }
 
     private var needsSetup: Bool {
-        vm.loginInfo == nil || vm.pairingSummary == nil
+        !vm.hasUsableLogin || vm.pairingSummary == nil
     }
 
     private var showsScopePicker: Bool {
@@ -179,7 +179,6 @@ struct AppsTabView: View {
                 }
                 .environmentObject(vm)
             }
-            .pairingFileImporter(isPresented: $showPairingPicker)
             .sheet(item: $selectedNativeForDetails) { app in
                 let current = vm.installedApps.first(where: { $0.bundleId == app.bundleId }) ?? app
                 let bundledDef = BundledAppCatalog.def(forRecord: current)
@@ -278,32 +277,43 @@ struct AppsTabView: View {
             } message: {
                 Text("Solo deja de aparecer en AppLoader; no la desinstala de tu iPhone.")
             }
-            .fileImporter(
-                isPresented: $showSelfIpaPicker,
-                allowedContentTypes: ipaContentTypes,
-                allowsMultipleSelection: false
-            ) { result in
-                if case .success(let urls) = result, let first = urls.first {
-                    vm.attachSelfIPA(from: first)
-                } else if case .failure(let err) = result {
-                    vm.errorMessage = err.localizedDescription
-                }
+            // SwiftUI solo atiende un `.fileImporter` por vista: si se encadenan, el último anula a
+            // los demás y sus botones no hacen nada. Cada selector va en su propia vista de fondo.
+            .background {
+                Color.clear.pairingFileImporter(isPresented: $showPairingPicker)
             }
-            .fileImporter(
-                isPresented: Binding(
-                    get: { containerPendingUpdate != nil },
-                    set: { if !$0 { containerPendingUpdate = nil } }
-                ),
-                allowedContentTypes: ipaContentTypes,
-                allowsMultipleSelection: false
-            ) { result in
-                guard let target = containerPendingUpdate else { return }
-                containerPendingUpdate = nil
-                if case .success(let urls) = result, let first = urls.first {
-                    vm.updateContainerApp(target, from: first)
-                } else if case .failure(let err) = result {
-                    vm.errorMessage = err.localizedDescription
-                }
+            .background {
+                Color.clear
+                    .fileImporter(
+                        isPresented: $showSelfIpaPicker,
+                        allowedContentTypes: ipaContentTypes,
+                        allowsMultipleSelection: false
+                    ) { result in
+                        if case .success(let urls) = result, let first = urls.first {
+                            vm.attachSelfIPA(from: first)
+                        } else if case .failure(let err) = result {
+                            vm.errorMessage = err.localizedDescription
+                        }
+                    }
+            }
+            .background {
+                Color.clear
+                    .fileImporter(
+                        isPresented: Binding(
+                            get: { containerPendingUpdate != nil },
+                            set: { if !$0 { containerPendingUpdate = nil } }
+                        ),
+                        allowedContentTypes: ipaContentTypes,
+                        allowsMultipleSelection: false
+                    ) { result in
+                        guard let target = containerPendingUpdate else { return }
+                        containerPendingUpdate = nil
+                        if case .success(let urls) = result, let first = urls.first {
+                            vm.updateContainerApp(target, from: first)
+                        } else if case .failure(let err) = result {
+                            vm.errorMessage = err.localizedDescription
+                        }
+                    }
             }
         }
     }
@@ -311,7 +321,7 @@ struct AppsTabView: View {
     // MARK: - Primeros pasos
 
     private var setupCard: some View {
-        let loginDone = vm.loginInfo != nil
+        let loginDone = vm.hasUsableLogin
         let pairingDone = vm.pairingSummary != nil
         let vpnDone = vm.deviceProbe != nil
         let doneCount = [loginDone, pairingDone, vpnDone].filter { $0 }.count
@@ -333,7 +343,7 @@ struct AppsTabView: View {
             Divider()
             SetupStepRow(
                 title: "Inicia sesión con tu Apple ID",
-                subtitle: vm.loginInfo?.email ?? "Para firmar e instalar apps",
+                subtitle: vm.loginEmail ?? "Para firmar e instalar apps",
                 isDone: loginDone,
                 actionTitle: "Iniciar",
                 isPrimary: firstPending == 0,

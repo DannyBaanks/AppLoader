@@ -128,6 +128,13 @@ struct SettingsTabView: View {
                         .font(.subheadline)
                         .foregroundStyle(ALColor.textSecondary)
                         .lineLimit(1)
+                } else if let saved = vm.loginEmail {
+                    Text(saved)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text("Cuenta guardada; se conecta sola al renovar")
+                        .font(.subheadline)
+                        .foregroundStyle(ALColor.textSecondary)
                 } else {
                     Text("Inicia sesión")
                         .font(.headline)

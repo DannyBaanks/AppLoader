@@ -21,6 +21,14 @@ final class AppViewModel: ObservableObject {
     @Published var lastKnownCertSerial: String?
     @Published var hasKeychainCredentials: Bool = false
 
+    /// La sesión vive solo en memoria; con la contraseña guardada se reabre sola al renovar o instalar.
+    var hasUsableLogin: Bool { loginInfo != nil || hasKeychainCredentials }
+
+    var loginEmail: String? {
+        if let email = loginInfo?.email { return email }
+        return hasKeychainCredentials && !settings.savedEmail.isEmpty ? settings.savedEmail : nil
+    }
+
     @Published var loginInfo: LoginInfo?
     @Published var certificates: [CertInfo] = []
     @Published var appIdsPayload: AppIdsPayload?
@@ -370,10 +378,10 @@ final class AppViewModel: ObservableObject {
 
         do {
             let dest = pairingDir.appendingPathComponent("device.mobiledevicepairing")
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
-            }
-            try FileManager.default.copyItem(at: pickedURL, to: dest)
+            // Leer antes de escribir: AppLoader comparte sus documentos en Archivos, así que el elegido
+            // puede ser el mismo archivo ya guardado y borrarlo primero lo perdería.
+            let contents = try Data(contentsOf: pickedURL)
+            try contents.write(to: dest, options: .atomic)
             let summary = try RustBridge.inspectPairing(path: dest.path)
             self.pairingPath = dest.path
             self.pairingSummary = summary

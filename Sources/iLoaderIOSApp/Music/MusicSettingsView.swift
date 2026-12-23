@@ -156,14 +156,18 @@ struct MusicSettingsView: View {
                     library.importFromFiles(urls: urls)
                 }
             }
-            .fileImporter(
-                isPresented: $showFolderImporter,
-                allowedContentTypes: [.folder],
-                allowsMultipleSelection: false
-            ) { result in
-                if case .success(let urls) = result {
-                    library.importFromFiles(urls: urls)
-                }
+            // Un solo `.fileImporter` por vista: el de carpetas va aparte para no anular al de archivos.
+            .background {
+                Color.clear
+                    .fileImporter(
+                        isPresented: $showFolderImporter,
+                        allowedContentTypes: [.folder],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        if case .success(let urls) = result {
+                            library.importFromFiles(urls: urls)
+                        }
+                    }
             }
         }
     }

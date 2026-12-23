@@ -482,4 +482,28 @@ final class iLoaderIOSCoreTests: XCTestCase {
         XCTAssertEqual(dl.itag, 140)
         XCTAssertEqual(dl.bytesDownloaded, 4_557_665)
     }
+
+    func testStoreRebasesPathsAfterContainerChange() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rebase-\(UUID().uuidString)/iLoaderIOS", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+
+        let old = "/var/mobile/Containers/Data/Application/56C6DE71-D4FB-4DD2-9EDC-F7C21A24B10C/Documents/iLoaderIOS"
+        let store = AppLibraryStore(directory: root)
+        func record(_ id: String, _ path: String) -> InstalledAppRecord {
+            InstalledAppRecord(
+                bundleId: id, appName: id, version: "1.0", ipaLocalPath: path,
+                signedAt: Date(timeIntervalSince1970: 1_700_000_000), validityDays: 7,
+                increasedMemoryLimit: false, autoRenewAuthorized: false
+            )
+        }
+        try store.save(AppLibraryState(
+            installedApps: [record("a", "\(old)/IPAs/A.ipa"), record("b", ""), record("c", "/tmp/C.ipa")],
+            pairingFilePath: "\(old)/Pairing/device.mobiledevicepairing"
+        ))
+
+        let loaded = store.load()
+        XCTAssertEqual(loaded.pairingFilePath, root.appendingPathComponent("Pairing/device.mobiledevicepairing").path)
+        XCTAssertEqual(loaded.installedApps.map(\.ipaLocalPath), [root.appendingPathComponent("IPAs/A.ipa").path, "", "/tmp/C.ipa"])
+    }
 }

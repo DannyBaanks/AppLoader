@@ -49,11 +49,13 @@ public struct AppLibraryState: Codable, Equatable, Sendable {
 }
 
 public final class AppLibraryStore {
+    private let directory: URL
     private let fileURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
     public init(directory: URL) {
+        self.directory = directory
         self.fileURL = directory.appendingPathComponent("iloader_state.json")
         self.encoder = JSONEncoder()
         self.encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -71,7 +73,21 @@ public final class AppLibraryStore {
         if deprecatedHosts.contains(state.settings.anisetteUrl) {
             state.settings.anisetteUrl = "https://mac-ani.jkcoxson.com"
         }
+        state.pairingFilePath = state.pairingFilePath.map(rebased)
+        for idx in state.installedApps.indices {
+            state.installedApps[idx].ipaLocalPath = rebased(state.installedApps[idx].ipaLocalPath)
+        }
         return state
+    }
+
+    /// iOS cambia el UUID del contenedor al actualizar la app, y las rutas absolutas guardadas dejan
+    /// de existir (el emparejamiento aparecía como pendiente). Se rehacen sobre la carpeta actual.
+    private func rebased(_ path: String) -> String {
+        let marker = "/\(directory.lastPathComponent)/"
+        guard !path.isEmpty,
+              path.contains("/Containers/Data/Application/"),
+              let range = path.range(of: marker) else { return path }
+        return directory.appendingPathComponent(String(path[range.upperBound...])).path
     }
 
     public func save(_ state: AppLibraryState) throws {

@@ -61,20 +61,21 @@ struct AppsTabView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: ALSpacing.xl) {
-                    if needsSetup {
-                        setupCard
-                    }
+            // `List` y no `ScrollView`: el deslizar para eliminar (y su acción en VoiceOver) es el del sistema.
+            List {
+                if needsSetup {
+                    looseSection { setupCard }
+                }
 
-                    if !nativeAppsExpiringSoon.isEmpty {
-                        expiringBanner
-                    }
+                if !nativeAppsExpiringSoon.isEmpty {
+                    looseSection { expiringBanner }
+                }
 
-                    if isCompletelyEmpty {
-                        emptyState
-                    } else {
-                        if showsScopePicker {
+                if isCompletelyEmpty {
+                    looseSection { emptyState }
+                } else {
+                    if showsScopePicker {
+                        looseSection {
                             Picker("Mostrar", selection: $scope) {
                                 ForEach(LibraryScope.allCases) { item in
                                     Text(item.rawValue).tag(item)
@@ -82,39 +83,50 @@ struct AppsTabView: View {
                             }
                             .pickerStyle(.segmented)
                         }
+                    }
 
-                        if !visibleNativeApps.isEmpty {
-                            appSection(title: "En tu iPhone") {
-                                ForEach(Array(visibleNativeApps.enumerated()), id: \.element.id) { index, app in
-                                    if index > 0 { rowDivider }
-                                    NativeAppRow(
-                                        app: app,
-                                        threshold: vm.renewalSettings.thresholdHours.timeInterval,
-                                        isBusy: vm.isBusy,
-                                        onOpenDetails: { selectedNativeForDetails = app },
-                                        onRenew: { vm.refreshInstalledApp(app) }
-                                    )
+                    if !visibleNativeApps.isEmpty {
+                        Section("En tu iPhone") {
+                            ForEach(visibleNativeApps) { app in
+                                NativeAppRow(
+                                    app: app,
+                                    threshold: vm.renewalSettings.thresholdHours.timeInterval,
+                                    isBusy: vm.isBusy,
+                                    onOpenDetails: { selectedNativeForDetails = app },
+                                    onRenew: { vm.refreshInstalledApp(app) }
+                                )
+                                .appRowInsets()
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    if !app.isSelfApp {
+                                        swipeButton("Quitar") { nativePendingRemove = app }
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        if !visibleContainerApps.isEmpty {
-                            appSection(title: "Dentro de AppLoader") {
-                                ForEach(Array(visibleContainerApps.enumerated()), id: \.element.id) { index, app in
-                                    if index > 0 { rowDivider }
-                                    ContainerAppRow(
-                                        app: app,
-                                        activeCertSerial: vm.lastKnownCertSerial,
-                                        isBusy: vm.isBusy,
-                                        canLaunch: vm.liveProcessBundleId != nil,
-                                        onOpenDetails: { selectedContainerForDetails = app },
-                                        onLaunch: { vm.launchContainerApp(app) },
-                                        onResign: { vm.resignContainerApp(app) }
-                                    )
+                    if !visibleContainerApps.isEmpty {
+                        Section("Dentro de AppLoader") {
+                            ForEach(visibleContainerApps) { app in
+                                ContainerAppRow(
+                                    app: app,
+                                    activeCertSerial: vm.lastKnownCertSerial,
+                                    isBusy: vm.isBusy,
+                                    canLaunch: vm.liveProcessBundleId != nil,
+                                    onOpenDetails: { selectedContainerForDetails = app },
+                                    onLaunch: { vm.launchContainerApp(app) },
+                                    onResign: { vm.resignContainerApp(app) }
+                                )
+                                .appRowInsets()
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    swipeButton("Eliminar") { containerPendingDelete = app }
+                                        .disabled(vm.isBusy)
                                 }
                             }
                         }
+                    }
 
+                    looseSection {
                         if visibleNativeApps.isEmpty && visibleContainerApps.isEmpty {
                             Text(scope == .container
                                  ? "Aún no tienes apps dentro de AppLoader. En Instalar elige «Abrir dentro de AppLoader»."
@@ -123,18 +135,19 @@ struct AppsTabView: View {
                                 .foregroundStyle(ALColor.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .multilineTextAlignment(.center)
-                                .padding(.top, ALSpacing.xl)
                         } else {
-                            Text("Toca una app para ver detalles y opciones.")
+                            Text("Toca una app para ver sus opciones o deslízala a la izquierda para quitarla.")
                                 .font(.footnote)
                                 .foregroundStyle(ALColor.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
+                                .multilineTextAlignment(.center)
                         }
                     }
                 }
-                .padding(.horizontal, ALSpacing.lg)
-                .padding(.vertical, ALSpacing.md)
             }
+            .listStyle(.insetGrouped)
+            .compactSectionSpacing()
+            .scrollContentBackground(.hidden)
             .background(ALColor.canvas)
             .navigationTitle("Apps")
             .toolbar {
@@ -398,6 +411,7 @@ struct AppsTabView: View {
             Button("Renovar") {
                 vm.renewAllNow()
             }
+            .buttonStyle(.borderless)
             .font(.subheadline.weight(.semibold))
             .frame(minHeight: ALSpacing.touchMin)
             .disabled(vm.isBusy)
@@ -435,24 +449,36 @@ struct AppsTabView: View {
 
     // MARK: - Secciones
 
-    private var rowDivider: some View {
-        Divider().padding(.leading, 40 + ALSpacing.md)
+    /// Contenido que trae su propia tarjeta (o ninguna), sin el fondo ni los márgenes de la lista.
+    private func looseSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Section {
+            content()
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
     }
 
-    private func appSection<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: ALSpacing.sm) {
-            Text(title)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(ALColor.textSecondary)
-                .textCase(.uppercase)
-                .padding(.horizontal, ALSpacing.lg)
-                .accessibilityAddTraits(.isHeader)
+    /// Sin `role: .destructive`: con él la lista esconde la fila antes de que confirmes.
+    private func swipeButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: "trash")
+        }
+        .tint(ALColor.danger)
+    }
+}
 
-            VStack(spacing: 0) {
-                content()
-            }
-            .padding(.horizontal, ALSpacing.lg)
-            .background(ALColor.surface, in: ALShape.card)
+private extension View {
+    func appRowInsets() -> some View {
+        listRowInsets(EdgeInsets(top: 0, leading: ALSpacing.lg, bottom: 0, trailing: ALSpacing.lg))
+    }
+
+    @ViewBuilder
+    func compactSectionSpacing() -> some View {
+        if #available(iOS 17.0, *) {
+            listSectionSpacing(ALSpacing.lg)
+        } else {
+            self
         }
     }
 }

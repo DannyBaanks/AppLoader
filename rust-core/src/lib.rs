@@ -408,6 +408,7 @@ pub struct IpaMetadata {
     pub has_extensions: bool,
     pub extension_names: Vec<String>,
     pub is_encrypted_fairplay: bool,
+    pub app_loader_payload_sha256: String,
 }
 
 pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
@@ -533,6 +534,7 @@ pub fn inspect_ipa_file(path: &Path) -> Result<IpaMetadata, String> {
         has_extensions: !extension_names.is_empty(),
         extension_names,
         is_encrypted_fairplay,
+        app_loader_payload_sha256: get_str("AppLoaderPayloadSHA256"),
     })
 }
 
@@ -1392,6 +1394,25 @@ pub extern "C" fn iloader_install_ipa(
             let (signed_app_dir, _special) =
                 signed.map_err(|e| record_sign_error(format!("Error al firmar app: {e}"), &format!("{e:?}")))?;
 
+            // A different team produces a different bundle ID. Never install a
+            // second AppLoader or lose LiveProcess during an in-place update.
+            if meta.bundle_id == "dev.isyco.iloaderios" {
+                let host = std::env::current_exe().map_err(|e| e.to_string())?;
+                let running = host.parent().ok_or("No se encontró el paquete actual")?;
+                let read_info = |dir: &Path| plist::Value::from_file(dir.join("Info.plist"))
+                    .map_err(|e| format!("No se pudo validar AppLoader: {e}"));
+                let old = read_info(running)?;
+                let new = read_info(&signed_app_dir)?;
+                let field = |p: &plist::Value, k: &str| p.as_dictionary()
+                    .and_then(|d| d.get(k)).and_then(|v| v.as_string()).unwrap_or_default().to_owned();
+                let id = field(&old, "CFBundleIdentifier");
+                if id.is_empty() || field(&new, "CFBundleIdentifier") != id
+                    || field(&new, "AppLoaderPayloadSHA256") != meta.app_loader_payload_sha256
+                    || !signed_app_dir.join("PlugIns/LiveProcess.appex/LiveProcess").is_file()
+                {
+                    return Err("La firma no conserva la identidad de AppLoader o LiveProcess. Revisa la cuenta y el IPA unificado.".into());
+                }
+            }
             let expires_at = extract_app_dir_expiration(&signed_app_dir);
             emit_progress(progress_cb, ctx, 0.42, "Empaquetando IPA firmado…");
             let staging_dir = get_storage_dir()?.join("staging");
@@ -2650,6 +2671,7 @@ mod tests {
         let mut dict = plist::Dictionary::new();
         dict.insert("CFBundleIdentifier".into(), plist::Value::String("dev.isyco.demo".into()));
         dict.insert("CFBundleDisplayName".into(), plist::Value::String("Demo App".into()));
+        dict.insert("AppLoaderPayloadSHA256".into(), plist::Value::String("ab".repeat(32)));
         dict.insert("CFBundleShortVersionString".into(), plist::Value::String("1.2.3".into()));
         dict.insert("CFBundleVersion".into(), plist::Value::String("42".into()));
         dict.insert("MinimumOSVersion".into(), plist::Value::String("16.0".into()));
@@ -2677,6 +2699,7 @@ mod tests {
         let json = parse_and_free(iloader_inspect_ipa(c_path.as_ptr()));
         assert_eq!(json["ok"], true);
         assert_eq!(json["data"]["bundleId"], "dev.isyco.demo");
+        assert_eq!(json["data"]["appLoaderPayloadSha256"], "ab".repeat(32));
 
         // Test safe guest extraction roundtrip
         let extracted_dest = tmp.join("ExtractedGuest.app");

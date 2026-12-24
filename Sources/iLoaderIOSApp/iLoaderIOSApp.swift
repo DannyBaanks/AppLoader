@@ -2,7 +2,27 @@ import SwiftUI
 import UIKit
 import iLoaderIOSCore
 
+// Un icono de Inicio puede reanudar la misma escena del invitado. Ofrecer
+// la salida en el menú del icono de AppLoader sin tapar controles del invitado.
+final class AppLoaderSceneDelegate: NSObject, UIWindowSceneDelegate {
+    static let showLibrary = Notification.Name("dev.isyco.apploader.library")
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        let recognized = shortcutItem.type == Self.showLibrary.rawValue
+        if recognized { NotificationCenter.default.post(name: Self.showLibrary, object: nil) }
+        completionHandler(recognized)
+    }
+}
+
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = AppLoaderSceneDelegate.self
+        return config
+    }
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -23,6 +43,9 @@ struct iLoaderIOSApp: App {
             RootTabView()
                 .environmentObject(vm)
                 .onOpenURL { vm.openGuestShortcut($0) }
+                .onReceive(NotificationCenter.default.publisher(for: AppLoaderSceneDelegate.showLibrary)) { _ in
+                    vm.activeGuestSession = nil
+                }
                 .onAppear {
                     BackgroundRenewalManager.shared.attach(viewModel: vm)
                 }

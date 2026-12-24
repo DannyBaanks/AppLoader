@@ -19,7 +19,7 @@ struct ContainerGuestRunnerView: View {
     @State private var runningPid: Int = 0
     @State private var runtimeError: String?
     @State private var sceneHandle: GuestSceneHandle?
-    // Asa flotante: aparece 5 s al arrancar y luego se atenúa a un punto discreto.
+    // El botón se atenúa tras 5 s sin mover ni reducir el área táctil.
     // Un toque abre el menú del host (cerrar). El invitado ocupa TODA la pantalla.
     @State private var handleDimmed = false
     @State private var showHostMenu = false
@@ -74,11 +74,9 @@ struct ContainerGuestRunnerView: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .padding(24)
             }
-
-            // Asa flotante del host: 5 s visible al arrancar y luego queda como un
-            // punto discreto en la esquina. Un toque abre el menú (cerrar invitado).
-            // El invitado ocupa TODA la pantalla: esta es la única UI del host.
-            hostHandle
+        }
+        .overlay(alignment: .topTrailing) {
+            hostHandle.padding([.top, .trailing], 6)
         }
         .background(Color.black.ignoresSafeArea())
         .confirmationDialog(
@@ -107,24 +105,24 @@ struct ContainerGuestRunnerView: View {
         }
     }
 
-    /// Asa minimalista: círculo material que se encoge y atenúa tras el arranque.
     private var hostHandle: some View {
         Button {
             showHostMenu = true
         } label: {
             Image(systemName: "circle.grid.2x2.fill")
-                .font(.system(size: handleDimmed ? 9 : 14, weight: .semibold))
-                .foregroundColor(.white.opacity(handleDimmed ? 0.55 : 0.95))
-                .frame(width: handleDimmed ? 20 : 32, height: handleDimmed ? 20 : 32)
-                .background(.ultraThinMaterial, in: Circle())
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 34)
+                .background(.black.opacity(0.75), in: Circle())
                 .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                .opacity(handleDimmed ? 0.7 : 1)
+                .animation(.easeOut(duration: 0.6), value: handleDimmed)
+                // El margen transparente también responde, incluso con .plain.
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Menú de AppLoader")
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        .padding(.top, handleDimmed ? 7 : 14)
-        .padding(.trailing, handleDimmed ? 7 : 14)
-        .animation(.easeOut(duration: 0.6), value: handleDimmed)
     }
 }
 

@@ -753,6 +753,12 @@ private struct NativeAppDetailSheet: View {
                     LabeledContent("Bundle ID", value: app.bundleId)
                         .font(.caption)
                     LabeledContent("Versión", value: app.version)
+                    if app.isSelfApp, let hash = Bundle.main.object(forInfoDictionaryKey: "AppLoaderPayloadSHA256") as? String {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("SHA-256 del contenido antes de firmar")
+                            Text(hash).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
                     LabeledContent("Firmada", value: Self.dateFormatter.string(from: app.signedAt))
                     LabeledContent("Vencimiento leído del perfil", value: app.expiryIsFromProfile ? "Sí" : "Estimado")
                 }

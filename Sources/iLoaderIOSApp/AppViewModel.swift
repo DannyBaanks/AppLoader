@@ -184,6 +184,7 @@ final class AppViewModel: ObservableObject {
 
         if let idx = installedApps.firstIndex(where: { $0.isSelfApp || $0.bundleId == selfBundleId }) {
             installedApps[idx].isSelfApp = true
+            installedApps[idx].appName = "AppLoader"
             installedApps[idx].version = selfVersion
             if let profile {
                 let mergedExpiry = RenewalPlanner.mergedSelfExpirationDate(
@@ -204,13 +205,11 @@ final class AppViewModel: ObservableObject {
                 now: now
             )
         } else {
-            let defaultSelfIpa = ipasDir.appendingPathComponent("iLoaderIOS.ipa").path
-            let existingIpaPath = FileManager.default.fileExists(atPath: defaultSelfIpa) ? defaultSelfIpa : ""
             var selfRec = InstalledAppRecord(
                 bundleId: selfBundleId,
-                appName: "iLoader",
+                appName: "AppLoader",
                 version: selfVersion,
-                ipaLocalPath: existingIpaPath,
+                ipaLocalPath: "",
                 signedAt: profile?.creationDate ?? now,
                 expiresAt: profile?.expirationDate,
                 validityDays: 7,
@@ -378,7 +377,12 @@ final class AppViewModel: ObservableObject {
                 try writeUpdateState(state)
             }
             // Nunca reinstalar automáticamente un respaldo anterior tras actualizar desde la PC.
-            if state.installed?.payload != runningPayload { installedApps[idx].ipaLocalPath = "" }
+            if let installed = state.installed, installed.payload == runningPayload,
+               SelfUpdate.valid(installed.archive), FileManager.default.fileExists(atPath: archiveURL(installed).path) {
+                installedApps[idx].ipaLocalPath = archiveURL(installed).path
+            } else {
+                installedApps[idx].ipaLocalPath = ""
+            }
             persistState()
         } catch { errorMessage = error.localizedDescription }
     }
@@ -1193,7 +1197,27 @@ final class AppViewModel: ObservableObject {
                 return .failure(reason)
             }
 
-            // 6. Si es autorrenovación completa de iLoader, guardar checkpoint en disco ANTES de reemplazar el ejecutable
+            // Antes del reemplazo, comprobar de nuevo el respaldo si falló la renovación rápida.
+            if isSelfApp && isRenewal {
+                let validBackup = await MainActor.run {
+                    guard let installed = try? self.readUpdateState().installed,
+                          installed.payload == self.runningPayload,
+                          let backup = try? self.checkedUpdate(URL(fileURLWithPath: ipaPath)) else { return false }
+                    return installed == backup
+                }
+                if !validBackup {
+                    let message = "El respaldo no coincide con AppLoader. Selecciona el IPA correcto antes de reinstalar."
+                    return await MainActor.run {
+                        self.isBusy = false
+                        self.progressStage = ""
+                        self.progressValue = 0
+                        self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(message))
+                        return .failure(message)
+                    }
+                }
+            }
+
+            // 6. Guardar la operación antes de que iOS reemplace el ejecutable.
             if let update {
                 do {
                     try await self.checkpointUpdate(update)

@@ -79,6 +79,10 @@ public enum ErrorTranslator {
             return "Activa el Modo de desarrollador en Ajustes → Privacidad y seguridad → Modo de desarrollador."
         }
 
+        if lower.contains("429 too many requests") {
+            return "Apple está frenando los inicios de sesión de tu cuenta por ahora. Espera un rato antes de volver a intentarlo."
+        }
+
         // Fallback: limpiar rutas de compilación de Cargo (/home/.../.cargo/...)
         let cleanedLines = raw
             .components(separatedBy: .newlines)
@@ -90,7 +94,9 @@ public enum ErrorTranslator {
                     && !line.hasPrefix("╰")
                     && line != "|"
             }
-        let summary = cleanedLines.prefix(3).joined(separator: " — ")
+        // La causa concreta (código HTTP, fallo de red) siempre viene al final de la cadena.
+        let shown = cleanedLines.count > 3 ? cleanedLines.prefix(2) + cleanedLines.suffix(1) : cleanedLines
+        let summary = shown.joined(separator: " — ")
         return summary.isEmpty ? "Ocurrió un error inesperado durante la operación." : summary
     }
 }

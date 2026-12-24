@@ -73,6 +73,12 @@ final class iLoaderIOSCoreTests: XCTestCase {
         let chained = ErrorTranslator.humanize("Error al iniciar sesión en Apple ID:\n ● Failed to log in to Apple ID\n ├ /home/u/.cargo/registry/src/isideload/a.rs:206\n │\n ● HTTP 503 Service Unavailable\n ╰ b.rs:1")
         XCTAssertEqual(chained, "Error al iniciar sesión en Apple ID: — Failed to log in to Apple ID — HTTP 503 Service Unavailable")
 
+        let deep = ErrorTranslator.humanize("Error A\n ● Paso B\n │\n ● Paso C\n ├ x.rs:1\n │\n ● HTTP 502 Bad Gateway\n ╰ b.rs:1")
+        XCTAssertEqual(deep, "Error A — Paso B — HTTP 502 Bad Gateway")
+
+        let throttled = ErrorTranslator.humanize("Failed to log in to Apple ID\n ● Received 429 Too Many Requests, no retries left")
+        XCTAssertTrue(throttled.contains("Espera un rato"))
+
         let stripped = ErrorTranslator.humanize("Fallo raro\n├ /home/user/.cargo/registry/src/isideload/foo.rs:12\nDetalle real")
         XCTAssertFalse(stripped.contains(".cargo/registry"))
         XCTAssertTrue(stripped.contains("Detalle real"))

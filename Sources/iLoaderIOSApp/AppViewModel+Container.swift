@@ -398,7 +398,26 @@ extension AppViewModel {
 
     // MARK: - Launch, Resign, Backup & Delete Guest App
 
-    func launchContainerApp(_ record: ContainerAppRecord) {
+    func openGuestShortcut(_ url: URL) {
+        guard let id = GuestShortcut.target(url), !isBusy else { return }
+        guard let record = containerApps.first(where: { UUID(uuidString: $0.dataUUID) == id }),
+              case .ready = record.status, !record.needsResign(activeCertSerial: lastKnownCertSerial) else {
+            errorMessage = "El acceso no está disponible. Revisa la app y su firma en AppLoader."
+            return
+        }
+        if let active = activeGuestSession {
+            if active.record.dataUUID == record.dataUUID {
+                activeGuestSession?.showsHostMenu = false
+            } else {
+                activeGuestSession?.showsHostMenu = true
+                errorMessage = "Cierra la app abierta antes de cambiar de contenedor."
+            }
+            return
+        }
+        launchContainerApp(record, showsHostMenu: false)
+    }
+
+    func launchContainerApp(_ record: ContainerAppRecord, showsHostMenu: Bool = true) {
         refreshLiveProcessDetection()
         guard ContainerHostBridge.isRuntimeCompiled else {
             self.errorMessage = ContainerHostError.runtimeDisabled.localizedDescription
@@ -422,6 +441,7 @@ extension AppViewModel {
         }
 
         self.activeGuestSession = ActiveGuestLaunchSession(
+            showsHostMenu: showsHostMenu,
             record: record,
             lcHomePath: lcHomeDir.path,
             guestBundlePath: bundleURL.path,

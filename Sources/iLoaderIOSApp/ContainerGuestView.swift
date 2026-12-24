@@ -4,6 +4,7 @@ import iLoaderIOSCore
 
 struct ActiveGuestLaunchSession: Identifiable {
     let id = UUID()
+    var showsHostMenu: Bool = true
     let record: ContainerAppRecord
     let lcHomePath: String
     let guestBundlePath: String
@@ -76,7 +77,13 @@ struct ContainerGuestRunnerView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            hostHandle.padding([.top, .trailing], 6)
+            if session.showsHostMenu {
+                HostMenuButton(isPresented: $showHostMenu)
+                    .frame(width: 48, height: 48)
+                    .opacity(handleDimmed ? 0.7 : 1)
+                    .animation(.easeOut(duration: 0.6), value: handleDimmed)
+                    .padding([.top, .trailing], 6)
+            }
         }
         .background(Color.black.ignoresSafeArea())
         .confirmationDialog(
@@ -104,26 +111,30 @@ struct ContainerGuestRunnerView: View {
             sceneHandle = nil
         }
     }
+}
 
-    private var hostHandle: some View {
-        Button {
-            showHostMenu = true
-        } label: {
-            Image(systemName: "circle.grid.2x2.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(.white)
-                .frame(width: 34, height: 34)
-                .background(.black.opacity(0.75), in: Circle())
-                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                .opacity(handleDimmed ? 0.7 : 1)
-                .animation(.easeOut(duration: 0.6), value: handleDimmed)
-                // El margen transparente también responde, incluso con .plain.
-                .frame(width: 48, height: 48)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Menú de AppLoader")
+/// El botón tiene una vista propia sobre la escena remota. Solo el fondo
+/// circular lleva margen interior para que toda la superficie reciba toques.
+private struct HostMenuButton: UIViewRepresentable {
+    @Binding var isPresented: Bool
+
+    func makeUIView(context: Context) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: "circle.grid.2x2.fill")
+        config.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .semibold)
+        config.baseForegroundColor = .white
+        config.contentInsets = .zero
+        config.background.backgroundColor = .black.withAlphaComponent(0.75)
+        config.background.backgroundInsets = NSDirectionalEdgeInsets(top: 7, leading: 7, bottom: 7, trailing: 7)
+        config.cornerStyle = .capsule
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in
+            isPresented = true
+        })
+        button.accessibilityLabel = "Menú de AppLoader"
+        return button
     }
+
+    func updateUIView(_ button: UIButton, context: Context) {}
 }
 
 private struct GuestSceneRepresentable: UIViewControllerRepresentable {

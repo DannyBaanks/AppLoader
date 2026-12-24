@@ -22,6 +22,7 @@ struct iLoaderIOSApp: App {
         WindowGroup {
             RootTabView()
                 .environmentObject(vm)
+                .onOpenURL { vm.openGuestShortcut($0) }
                 .onAppear {
                     BackgroundRenewalManager.shared.attach(viewModel: vm)
                 }
@@ -104,7 +105,7 @@ struct RootTabView: View {
         }
         .fullScreenCover(item: $vm.activeGuestSession) { session in
             ContainerGuestRunnerView(
-                session: session,
+                session: vm.activeGuestSession ?? session,
                 onClose: {
                     vm.activeGuestSession = nil
                 },
@@ -121,6 +122,12 @@ struct RootTabView: View {
                 vm.twoFactorPrompt = nil
             }
             .interactiveDismissDisabled()
+        }
+        .alert(item: $vm.proposedUpdate) { update in
+            Alert(title: Text("¿Actualizar AppLoader a \(update.version)?"),
+                  message: Text("IPA diferente · SHA-256 \(update.archive.prefix(12))…\nInstala solo un archivo de confianza. iOS cerrará la app. Ábrela de nuevo para verificar."),
+                  primaryButton: .default(Text("Instalar actualización")) { vm.installSelfUpdate(update) },
+                  secondaryButton: .cancel(Text("Cancelar")))
         }
         .alert(
             "No se pudo completar",

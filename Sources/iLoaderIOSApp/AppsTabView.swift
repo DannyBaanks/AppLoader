@@ -638,7 +638,12 @@ private struct ContainerAppRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Ver detalles")
+            .accessibilityHint("Ver detalles y añadir a Inicio")
+            .contextMenu {
+                Button(action: onOpenDetails) {
+                    Label("Opciones de Inicio", systemImage: "plus.app")
+                }
+            }
 
             if needsResign {
                 Button("Firmar", action: onResign)
@@ -800,7 +805,11 @@ private struct ContainerAppDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    @StateObject private var installer = GuestShortcutInstaller()
+    @State private var showShare = false
+    @State private var addAfterSharing = false
     @State private var profileURL: URL?
+    @State private var profileData: Data?
     @State private var shortcutError: String?
 
     private func prepareShortcut() {
@@ -819,8 +828,10 @@ private struct ContainerAppDetailSheet: View {
                 title.draw(at: CGPoint(x: (90-size.width)/2, y: (90-size.height)/2), withAttributes: attrs)
             }
             guard let png = icon.pngData() else { throw CocoaError(.fileWriteUnknown) }
-            try GuestShortcut.profile(id: id, name: app.appName, icon: png).write(to: file, options: .atomic)
+            let profile = try GuestShortcut.profile(id: id, name: app.appName, icon: png)
+            try profile.write(to: file, options: .atomic)
             profileURL = file
+            profileData = profile
         } catch { shortcutError = error.localizedDescription }
     }
 
@@ -858,8 +869,28 @@ private struct ContainerAppDetailSheet: View {
 
                 Section {
                     if let profileURL {
+                        if let id = UUID(uuidString: app.dataUUID) {
+                            Button { showShare = true } label: {
+                                Label("Compartir", systemImage: "square.and.arrow.up")
+                            }
+                            .sheet(isPresented: $showShare, onDismiss: {
+                                if addAfterSharing, let profileData { installer.start(profile: profileData) }
+                                addAfterSharing = false
+                            }) {
+                                GuestShareSheet(link: GuestShortcut.url(for: id)) { add in
+                                    addAfterSharing = add
+                                    showShare = false
+                                }
+                            }
+                        }
+                        Button {
+                            if let profileData { installer.start(profile: profileData) }
+                        } label: {
+                            Label("Agregar a Inicio", systemImage: "plus.square.on.square")
+                        }
+                        if let error = installer.error { Text(error) }
                         ShareLink(item: profileURL) {
-                            Label("Compartir acceso a Inicio", systemImage: "square.and.arrow.up")
+                            Label("Exportar perfil (.mobileconfig)", systemImage: "square.and.arrow.up")
                         }
                     } else if let shortcutError {
                         Text(shortcutError)
@@ -870,9 +901,12 @@ private struct ContainerAppDetailSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Guarda el perfil en Archivos, ábrelo y confirma en Ajustes. El icono abre esta app sin el botón flotante.")
+                    Text("Toca Agregar a Inicio y permite la descarga. Luego ve a Ajustes → Perfil descargado → Instalar. El icono abre esta app sin el botón flotante.")
                 }
                 .onAppear { prepareShortcut() }
+                .sheet(item: $installer.page, onDismiss: { installer.stop() }) { page in
+                    GuestProfileBrowser(url: page.id).ignoresSafeArea()
+                }
 
                 Section {
                     Button {

@@ -18,6 +18,7 @@ struct ActiveGuestLaunchSession: Identifiable {
 
 struct ContainerGuestRunnerView: View {
     let session: ActiveGuestLaunchSession
+    let bundleURL: URL
     let onClose: () -> Void
     let onStarted: (Int) -> Void
     let onErrorRecorded: (String) -> Void
@@ -29,6 +30,7 @@ struct ContainerGuestRunnerView: View {
     // El botón se atenúa tras 5 s sin mover ni reducir el área táctil.
     // Un toque abre el menú del host (cerrar). El invitado ocupa TODA la pantalla.
     @State private var handleDimmed = false
+    @State private var showSplash = true
     @State private var showHostMenu = false
 
     var body: some View {
@@ -46,6 +48,8 @@ struct ContainerGuestRunnerView: View {
                         self.runningPid = pid
                         self.statusText = msg
                         onStarted(pid)
+                        // El invitado tarda un momento en dibujar su primer cuadro.
+                        withAnimation(.easeOut(duration: 0.2).delay(0.4)) { showSplash = false }
                     case .error(let msg):
                         self.runtimeError = msg
                         self.statusText = "Error de ejecución"
@@ -58,6 +62,12 @@ struct ContainerGuestRunnerView: View {
                 }
             )
             .ignoresSafeArea()
+
+            if showSplash && runtimeError == nil {
+                GuestSplash(app: session.record, bundleURL: bundleURL)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
 
             if let err = runtimeError {
                 VStack(spacing: 14) {

@@ -809,7 +809,7 @@ private struct ContainerAppDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    @StateObject private var installer = GuestShortcutInstaller()
+    @State private var showGuide = false
     @State private var showShare = false
     @State private var addAfterSharing = false
     @State private var profileURL: URL?
@@ -868,7 +868,7 @@ private struct ContainerAppDetailSheet: View {
                                 Label("Compartir", systemImage: "square.and.arrow.up")
                             }
                             .sheet(isPresented: $showShare, onDismiss: {
-                                if addAfterSharing, let profileData { installer.start(profile: profileData) }
+                                if addAfterSharing { showGuide = true }
                                 addAfterSharing = false
                             }) {
                                 GuestShareSheet(link: GuestShortcut.url(for: id)) { add in
@@ -878,11 +878,10 @@ private struct ContainerAppDetailSheet: View {
                             }
                         }
                         Button {
-                            if let profileData { installer.start(profile: profileData) }
+                            showGuide = true
                         } label: {
                             Label("Agregar a Inicio", systemImage: "plus.square.on.square")
                         }
-                        if let error = installer.error { Text(error) }
                         ShareLink(item: profileURL) {
                             Label("Exportar perfil (.mobileconfig)", systemImage: "square.and.arrow.up")
                         }
@@ -895,9 +894,7 @@ private struct ContainerAppDetailSheet: View {
                         }
                     }
                 } footer: {
-                    Text(installer.delivered
-                         ? "Falta un paso: abre Ajustes → Perfil descargado → Instalar. El icono aparece en tu pantalla de inicio."
-                         : "Toca Agregar a Inicio y permite la descarga. Luego ve a Ajustes → Perfil descargado → Instalar. El icono abre esta app sin el botón flotante.")
+                    Text("Agregar a Inicio te guía paso a paso. El icono abre esta app directo y sin el botón flotante.")
                 }
 
                 Section {
@@ -960,8 +957,10 @@ private struct ContainerAppDetailSheet: View {
             // En la `Section` estos modificadores se repiten en cada fila: salían varias hojas a la vez
             // y SwiftUI cerraba todas, también esta.
             .onAppear { prepareShortcut() }
-            .fullScreenCover(item: $installer.page, onDismiss: { installer.stop() }) { page in
-                GuestProfileBrowser(url: page.id).ignoresSafeArea()
+            .fullScreenCover(isPresented: $showGuide) {
+                if let profileData {
+                    GuestShortcutGuide(app: app, bundleURL: bundleURL, profile: profileData)
+                }
             }
             .navigationTitle(app.appName)
             .navigationBarTitleDisplayMode(.inline)

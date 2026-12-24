@@ -69,6 +69,10 @@ final class iLoaderIOSCoreTests: XCTestCase {
         let anisette = ErrorTranslator.humanize("HTTP 401 Unauthorized for https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning")
         XCTAssertTrue(anisette.contains("Anisette"))
 
+        // La causa va en el segundo nivel del reporte: antes se perdía detrás de una línea «│».
+        let chained = ErrorTranslator.humanize("Error al iniciar sesión en Apple ID:\n ● Failed to log in to Apple ID\n ├ /home/u/.cargo/registry/src/isideload/a.rs:206\n │\n ● HTTP 503 Service Unavailable\n ╰ b.rs:1")
+        XCTAssertEqual(chained, "Error al iniciar sesión en Apple ID: — Failed to log in to Apple ID — HTTP 503 Service Unavailable")
+
         let stripped = ErrorTranslator.humanize("Fallo raro\n├ /home/user/.cargo/registry/src/isideload/foo.rs:12\nDetalle real")
         XCTAssertFalse(stripped.contains(".cargo/registry"))
         XCTAssertTrue(stripped.contains("Detalle real"))

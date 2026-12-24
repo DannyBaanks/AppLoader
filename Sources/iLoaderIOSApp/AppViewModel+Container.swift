@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 import iLoaderIOSCore
 
@@ -398,9 +399,17 @@ extension AppViewModel {
 
     // MARK: - Launch, Resign, Backup & Delete Guest App
 
+    func guest(for url: URL) -> ContainerAppRecord? {
+        guard let id = GuestShortcut.target(url) else { return nil }
+        return containerApps.first { UUID(uuidString: $0.dataUUID) == id }
+    }
+
+    var usesHomeIcons: Bool { UserDefaults.standard.bool(forKey: "usesHomeIcons") }
+
     func openGuestShortcut(_ url: URL) {
-        guard let id = GuestShortcut.target(url) else { return }
-        guard let record = containerApps.first(where: { UUID(uuidString: $0.dataUUID) == id }) else {
+        guard GuestShortcut.target(url) != nil else { return }
+        UserDefaults.standard.set(true, forKey: "usesHomeIcons")
+        guard let record = guest(for: url) else {
             errorMessage = "Esa app ya no está en AppLoader. Quita su icono de tu pantalla de inicio, o instálala otra vez y agrega el icono nuevo."
             return
         }
@@ -422,7 +431,10 @@ extension AppViewModel {
             return
         }
         // Si había otra app contenida, esta la reemplaza (la vista anterior termina su proceso).
-        launchContainerApp(record, showsHostMenu: false)
+        // Sin animación: desde su icono debe sentirse como abrir la app, no como entrar a AppLoader.
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { launchContainerApp(record, showsHostMenu: false) }
     }
 
     func guestDidStart(session id: UUID, pid: Int) {

@@ -82,7 +82,7 @@ public enum ErrorTranslator {
         // Fallback: limpiar rutas de compilación de Cargo (/home/.../.cargo/...)
         let cleanedLines = raw
             .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t│●")) }
             .filter { line in
                 !line.isEmpty
                     && !line.contains("/.cargo/registry/")

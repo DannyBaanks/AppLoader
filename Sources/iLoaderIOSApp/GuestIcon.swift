@@ -77,3 +77,19 @@ struct GuestIconView: View {
         }
     }
 }
+
+/// Lo primero que se ve al abrir una app contenida: su icono sobre el fondo del sistema.
+struct GuestSplash: View {
+    let app: ContainerAppRecord?
+    let bundleURL: URL?
+
+    var body: some View {
+        ZStack {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+            if let app, let bundleURL {
+                GuestIconView(app: app, bundleURL: bundleURL, size: 96)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}

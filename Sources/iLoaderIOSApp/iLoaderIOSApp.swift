@@ -6,6 +6,8 @@ import iLoaderIOSCore
 // la salida en el menú del icono de AppLoader sin tapar controles del invitado.
 final class AppLoaderSceneDelegate: NSObject, UIWindowSceneDelegate {
     static let showLibrary = Notification.Name("dev.isyco.apploader.library")
+    /// Enlace con el que iOS arrancó AppLoader desde cero, conocido antes del primer cuadro.
+    @MainActor static var launchURL: URL?
 
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
                      completionHandler: @escaping (Bool) -> Void) {
@@ -20,6 +22,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let config = UISceneConfiguration(name: nil, sessionRole: session.role)
         config.delegateClass = AppLoaderSceneDelegate.self
+        AppLoaderSceneDelegate.launchURL = options.urlContexts.first?.url
         return config
     }
 
@@ -66,8 +69,12 @@ struct iLoaderIOSApp: App {
 struct RootTabView: View {
     @EnvironmentObject private var vm: AppViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var musicLibrary = LibraryStore()
     @State private var selectedTab = 0
+    /// Tapa la biblioteca mientras un icono de Inicio abre su app: al arrancar y en la foto que
+    /// iOS guarda al salir. Solo para quien ya usa esos iconos.
+    @State private var curtain = AppLoaderSceneDelegate.launchURL.flatMap(GuestShortcut.target) != nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -126,6 +133,27 @@ struct RootTabView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        .overlay {
+            if curtain {
+                let app = AppLoaderSceneDelegate.launchURL.flatMap(vm.guest(for:))
+                GuestSplash(app: app, bundleURL: app.map(vm.containerBundleURL(for:)))
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            switch phase {
+            case .background:
+                AppLoaderSceneDelegate.launchURL = nil
+                curtain = vm.usesHomeIcons
+            case .active:
+                // Un instante, por si detrás viene el enlace del icono.
+                Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    withAnimation(.easeOut(duration: 0.15)) { curtain = false }
+                }
+            default:
+                break
+            }
+        }
         // Presentación única con `.id`: cambiar de invitado lo sustituye aquí mismo, sin pasar por la biblioteca.
         .fullScreenCover(isPresented: Binding(
             get: { vm.activeGuestSession != nil },
@@ -136,6 +164,7 @@ struct RootTabView: View {
                 if let session = vm.activeGuestSession {
                     ContainerGuestRunnerView(
                         session: session,
+                        bundleURL: vm.containerBundleURL(for: session.record),
                         onClose: {
                             // El aviso de salida del invitado anterior puede llegar cuando ya abrió otro.
                             if vm.activeGuestSession?.id == session.id { vm.activeGuestSession = nil }

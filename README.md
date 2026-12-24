@@ -58,7 +58,7 @@
         <li>Parcheo <code>MH_EXECUTE &rarr; MH_DYLIB</code> sin inyección de tweaks externos por defecto.</li>
         <li>Firma JIT-less sin entitlements en dylib y con el Bundle ID exacto del host (evita rechazos AMFI <code>-415</code> / <code>0xe8008029</code>).</li>
         <li>Aislamiento verificado por kernel (LC-12) + respaldo <code>.zip</code> y actualización conservando datos.</li>
-        <li>Icono propio en Inicio para cada app contenida (<em>detalles de la app &rarr; Agregar a Inicio</em>): usa el icono del <code>.ipa</code>, abre esa app directo y sin el botón flotante. Para volver a la biblioteca, mantén presionado el icono de AppLoader &rarr; <em>Volver a AppLoader</em>.</li>
+        <li>Icono propio en Inicio para cada app contenida (<em>detalles de la app &rarr; Agregar a Inicio</em>), con una guía deslizable paso a paso: usa el icono del <code>.ipa</code>, abre esa app directo y sin el botón flotante. Para volver a la biblioteca, mantén presionado el icono de AppLoader &rarr; <em>Volver a AppLoader</em>.</li>
       </ul>
     </td>
     <td width="33.3%" valign="top">

@@ -724,15 +724,15 @@ private struct NativeAppDetailSheet: View {
                     }
                 }
 
-                if app.isSelfApp && app.ipaLocalPath.isEmpty {
+                if app.isSelfApp {
                     Section {
                         Button {
                             onAttachSelfIpa()
                         } label: {
-                            Label("Guardar el .ipa de AppLoader", systemImage: "doc.badge.plus")
+                            Label("Actualizar AppLoader con un .ipa", systemImage: "arrow.up.doc")
                         }
                     } footer: {
-                        Text("Sirve de respaldo para reinstalar AppLoader si su certificado vence.")
+                        Text("Si coincide, se guarda como respaldo. Si cambia, podrás instalarlo y verificarlo al volver a abrir AppLoader.")
                     }
                 }
 
@@ -794,6 +794,30 @@ private struct ContainerAppDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    @State private var profileURL: URL?
+    @State private var shortcutError: String?
+
+    private func prepareShortcut() {
+        guard let id = UUID(uuidString: app.dataUUID) else { return }
+        do {
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("Inicio-" + id.uuidString + ".mobileconfig")
+            let image = app.bundleId == "dev.isyco.isymusic" ? UIImage(named: "ISyMusic-180") : nil
+            let icon = image ?? UIGraphicsImageRenderer(size: CGSize(width: 90, height: 90)).image { ctx in
+                UIColor.systemIndigo.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 90, height: 90))
+                let title = String(app.appName.prefix(1)).uppercased() as NSString
+                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 48),
+                                                          .foregroundColor: UIColor.white]
+                let size = title.size(withAttributes: attrs)
+                title.draw(at: CGPoint(x: (90-size.width)/2, y: (90-size.height)/2), withAttributes: attrs)
+            }
+            guard let png = icon.pngData() else { throw CocoaError(.fileWriteUnknown) }
+            try GuestShortcut.profile(id: id, name: app.appName, icon: png).write(to: file, options: .atomic)
+            profileURL = file
+        } catch { shortcutError = error.localizedDescription }
+    }
+
     private var needsResign: Bool {
         app.needsResign(activeCertSerial: activeCertSerial)
     }
@@ -825,6 +849,24 @@ private struct ContainerAppDetailSheet: View {
                 } footer: {
                     Text("Volver a firmar y actualizar conservan sus datos.")
                 }
+
+                Section {
+                    if let profileURL {
+                        ShareLink(item: profileURL) {
+                            Label("Compartir acceso a Inicio", systemImage: "square.and.arrow.up")
+                        }
+                    } else if let shortcutError {
+                        Text(shortcutError)
+                    }
+                    if let id = UUID(uuidString: app.dataUUID) {
+                        Button("Copiar enlace para Atajos") {
+                            UIPasteboard.general.string = GuestShortcut.url(for: id).absoluteString
+                        }
+                    }
+                } footer: {
+                    Text("Guarda el perfil en Archivos, ábrelo y confirma en Ajustes. El icono abre esta app sin el botón flotante.")
+                }
+                .onAppear { prepareShortcut() }
 
                 Section {
                     Button {

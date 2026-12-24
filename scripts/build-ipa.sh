@@ -72,6 +72,7 @@ if [[ "$ENABLE_CONTAINER" == "1" ]]; then
 
     inject_bundled_apps
 
+    python3 "$ROOT_DIR/scripts/stamp-apploader.py" "$APP_BUNDLE"
     OUT_IPA="$ROOT_DIR/xtool/AppLoader.ipa"
     rm -f "$OUT_IPA"
     (cd "$STAGE_DIR" && zip -qry "$OUT_IPA" Payload)

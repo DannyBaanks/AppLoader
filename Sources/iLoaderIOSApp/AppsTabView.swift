@@ -110,6 +110,7 @@ struct AppsTabView: View {
                             ForEach(visibleContainerApps) { app in
                                 ContainerAppRow(
                                     app: app,
+                                    bundleURL: vm.containerBundleURL(for: app),
                                     activeCertSerial: vm.lastKnownCertSerial,
                                     isBusy: vm.isBusy,
                                     canLaunch: vm.liveProcessBundleId != nil,
@@ -222,6 +223,7 @@ struct AppsTabView: View {
             .sheet(item: $selectedContainerForDetails) { app in
                 ContainerAppDetailSheet(
                     app: vm.containerApps.first(where: { $0.bundleFolderName == app.bundleFolderName }) ?? app,
+                    bundleURL: vm.containerBundleURL(for: app),
                     activeCertSerial: vm.lastKnownCertSerial,
                     backupURL: vm.lastExportedContainerBackupURL,
                     isBusy: vm.isBusy,
@@ -596,6 +598,7 @@ private struct NativeAppRow: View {
 
 private struct ContainerAppRow: View {
     let app: ContainerAppRecord
+    let bundleURL: URL
     let activeCertSerial: String?
     let isBusy: Bool
     let canLaunch: Bool
@@ -623,7 +626,7 @@ private struct ContainerAppRow: View {
         HStack(spacing: ALSpacing.md) {
             Button(action: onOpenDetails) {
                 HStack(spacing: ALSpacing.md) {
-                    ALAppInitialsIcon(name: app.appName)
+                    GuestIconView(app: app, bundleURL: bundleURL)
                     VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                         Text(app.appName)
                             .font(.body.weight(.medium))
@@ -638,7 +641,12 @@ private struct ContainerAppRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Ver detalles")
+            .accessibilityHint("Ver detalles y añadir a Inicio")
+            .contextMenu {
+                Button(action: onOpenDetails) {
+                    Label("Opciones de Inicio", systemImage: "plus.app")
+                }
+            }
 
             if needsResign {
                 Button("Firmar", action: onResign)
@@ -724,15 +732,15 @@ private struct NativeAppDetailSheet: View {
                     }
                 }
 
-                if app.isSelfApp && app.ipaLocalPath.isEmpty {
+                if app.isSelfApp {
                     Section {
                         Button {
                             onAttachSelfIpa()
                         } label: {
-                            Label("Guardar el .ipa de AppLoader", systemImage: "doc.badge.plus")
+                            Label("Actualizar AppLoader con un .ipa", systemImage: "arrow.up.doc")
                         }
                     } footer: {
-                        Text("Sirve de respaldo para reinstalar AppLoader si su certificado vence.")
+                        Text("Si coincide, se guarda como respaldo. Si cambia, podrás instalarlo y verificarlo al volver a abrir AppLoader.")
                     }
                 }
 
@@ -753,6 +761,12 @@ private struct NativeAppDetailSheet: View {
                     LabeledContent("Bundle ID", value: app.bundleId)
                         .font(.caption)
                     LabeledContent("Versión", value: app.version)
+                    if app.isSelfApp, let hash = Bundle.main.object(forInfoDictionaryKey: "AppLoaderPayloadSHA256") as? String {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("SHA-256 del contenido antes de firmar")
+                            Text(hash).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
                     LabeledContent("Firmada", value: Self.dateFormatter.string(from: app.signedAt))
                     LabeledContent("Vencimiento leído del perfil", value: app.expiryIsFromProfile ? "Sí" : "Estimado")
                 }
@@ -782,6 +796,7 @@ private struct NativeAppDetailSheet: View {
 
 private struct ContainerAppDetailSheet: View {
     let app: ContainerAppRecord
+    let bundleURL: URL
     let activeCertSerial: String?
     let backupURL: URL?
     let isBusy: Bool
@@ -793,6 +808,26 @@ private struct ContainerAppDetailSheet: View {
     let onDelete: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+
+    @State private var showGuide = false
+    @State private var showShare = false
+    @State private var addAfterSharing = false
+    @State private var profileURL: URL?
+    @State private var profileData: Data?
+    @State private var shortcutError: String?
+
+    private func prepareShortcut() {
+        guard let id = UUID(uuidString: app.dataUUID) else { return }
+        do {
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("Inicio-" + id.uuidString + ".mobileconfig")
+            let png = GuestIcon.homeScreenPNG(for: app, in: bundleURL)
+            let profile = try GuestShortcut.profile(id: id, name: app.appName, icon: png)
+            try profile.write(to: file, options: .atomic)
+            profileURL = file
+            profileData = profile
+        } catch { shortcutError = error.localizedDescription }
+    }
 
     private var needsResign: Bool {
         app.needsResign(activeCertSerial: activeCertSerial)
@@ -824,6 +859,42 @@ private struct ContainerAppDetailSheet: View {
                     .disabled(isBusy)
                 } footer: {
                     Text("Volver a firmar y actualizar conservan sus datos.")
+                }
+
+                Section {
+                    if let profileURL {
+                        if let id = UUID(uuidString: app.dataUUID) {
+                            Button { showShare = true } label: {
+                                Label("Compartir", systemImage: "square.and.arrow.up")
+                            }
+                            .sheet(isPresented: $showShare, onDismiss: {
+                                if addAfterSharing { showGuide = true }
+                                addAfterSharing = false
+                            }) {
+                                GuestShareSheet(link: GuestShortcut.url(for: id)) { add in
+                                    addAfterSharing = add
+                                    showShare = false
+                                }
+                            }
+                        }
+                        Button {
+                            showGuide = true
+                        } label: {
+                            Label("Agregar a Inicio", systemImage: "plus.square.on.square")
+                        }
+                        ShareLink(item: profileURL) {
+                            Label("Exportar perfil (.mobileconfig)", systemImage: "square.and.arrow.up")
+                        }
+                    } else if let shortcutError {
+                        Text(shortcutError)
+                    }
+                    if let id = UUID(uuidString: app.dataUUID) {
+                        Button("Copiar enlace para Atajos") {
+                            UIPasteboard.general.string = GuestShortcut.url(for: id).absoluteString
+                        }
+                    }
+                } footer: {
+                    Text("Agregar a Inicio te guía paso a paso. El icono abre esta app directo y sin el botón flotante.")
                 }
 
                 Section {
@@ -881,6 +952,14 @@ private struct ContainerAppDetailSheet: View {
                     } label: {
                         Text("Eliminar")
                     }
+                }
+            }
+            // En la `Section` estos modificadores se repiten en cada fila: salían varias hojas a la vez
+            // y SwiftUI cerraba todas, también esta.
+            .onAppear { prepareShortcut() }
+            .fullScreenCover(isPresented: $showGuide) {
+                if let profileData {
+                    GuestShortcutGuide(app: app, bundleURL: bundleURL, profile: profileData)
                 }
             }
             .navigationTitle(app.appName)

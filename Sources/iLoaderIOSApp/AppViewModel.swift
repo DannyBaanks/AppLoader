@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SwiftUI
 import UIKit
 import iLoaderIOSCore
@@ -42,6 +43,8 @@ final class AppViewModel: ObservableObject {
     @Published var lastSignedIpaURL: URL?
 
     @Published var activeGuestSession: ActiveGuestLaunchSession?
+    /// Icono de Inicio tocado mientras AppLoader firmaba o instalaba; se abre al terminar.
+    var pendingShortcut: URL?
     @Published var lastExportedContainerBackupURL: URL?
     @Published var jitlessDiagnostic: JITLessDiagnosticResult?
     @Published var securityAuditResult: LiveProcessSecurityAuditResult?
@@ -50,6 +53,10 @@ final class AppViewModel: ObservableObject {
     @Published var isBusy: Bool = false {
         didSet {
             UIApplication.shared.isIdleTimerDisabled = isBusy
+            if !isBusy, let url = pendingShortcut {
+                pendingShortcut = nil
+                Task { self.openGuestShortcut(url) }
+            }
         }
     }
     @Published var progressValue: Float = 0
@@ -136,6 +143,7 @@ final class AppViewModel: ObservableObject {
         }
 
         syncSelfAppRecordAndVerifyCheckpoint()
+        reconcileUpdateOnLaunch()
         reconcilePendingJournalOnLaunch()
         rescheduleAlertsAndBackground()
     }
@@ -182,6 +190,7 @@ final class AppViewModel: ObservableObject {
 
         if let idx = installedApps.firstIndex(where: { $0.isSelfApp || $0.bundleId == selfBundleId }) {
             installedApps[idx].isSelfApp = true
+            installedApps[idx].appName = "AppLoader"
             installedApps[idx].version = selfVersion
             if let profile {
                 let mergedExpiry = RenewalPlanner.mergedSelfExpirationDate(
@@ -202,13 +211,11 @@ final class AppViewModel: ObservableObject {
                 now: now
             )
         } else {
-            let defaultSelfIpa = ipasDir.appendingPathComponent("iLoaderIOS.ipa").path
-            let existingIpaPath = FileManager.default.fileExists(atPath: defaultSelfIpa) ? defaultSelfIpa : ""
             var selfRec = InstalledAppRecord(
                 bundleId: selfBundleId,
-                appName: "iLoader",
+                appName: "AppLoader",
                 version: selfVersion,
-                ipaLocalPath: existingIpaPath,
+                ipaLocalPath: "",
                 signedAt: profile?.creationDate ?? now,
                 expiresAt: profile?.expirationDate,
                 validityDays: 7,
@@ -259,26 +266,131 @@ final class AppViewModel: ObservableObject {
         persistState()
     }
 
+    // MARK: - Actualización de AppLoader desde un IPA elegido por el usuario
+
+    @Published var proposedUpdate: SelfUpdate?
+
+    private struct UpdateState: Codable {
+        var installed: SelfUpdate?
+        var pending: SelfUpdate?
+        var previousBundlePath: String?
+    }
+
+    private var updateFile: URL { baseDir.appendingPathComponent("self-update.json") }
+
+    private var runningPayload: String {
+        Bundle.main.object(forInfoDictionaryKey: "AppLoaderPayloadSHA256") as? String ?? ""
+    }
+
+    private func readUpdateState() throws -> UpdateState {
+        guard FileManager.default.fileExists(atPath: updateFile.path) else { return UpdateState() }
+        return try JSONDecoder().decode(UpdateState.self, from: Data(contentsOf: updateFile))
+    }
+
+    private func writeUpdateState(_ state: UpdateState) throws {
+        try JSONEncoder().encode(state).write(to: updateFile, options: .atomic)
+    }
+
+    private func archiveURL(_ update: SelfUpdate) -> URL {
+        ipasDir.appendingPathComponent("AppLoader-" + update.archive + ".ipa")
+    }
+
+    private func checkedUpdate(_ url: URL) throws -> SelfUpdate {
+        let meta = try RustBridge.inspectIPA(path: url.path)
+        let report = IpaCompatibilityReport.evaluate(meta: meta, deviceIOSVersion: UIDevice.current.systemVersion)
+        guard report.native.supported else {
+            throw CoreError.validation(report.native.blockingReason ?? "IPA incompatible.")
+        }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
+        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        return try SelfUpdate(meta: meta, sha256: digest)
+    }
+
     func attachSelfIPA(from pickedURL: URL) {
         let access = pickedURL.startAccessingSecurityScopedResource()
         defer { if access { pickedURL.stopAccessingSecurityScopedResource() } }
-
         do {
-            let dest = ipasDir.appendingPathComponent("iLoaderIOS.ipa")
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try FileManager.default.removeItem(at: dest)
+            let update = try checkedUpdate(pickedURL)
+            var state = try readUpdateState()
+            guard state.pending == nil else { throw CoreError.validation("Vuelve a abrir AppLoader para verificar la actualización.") }
+            let dest = archiveURL(update)
+            if !FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.copyItem(at: pickedURL, to: dest)
             }
-            try FileManager.default.copyItem(at: pickedURL, to: dest)
-            let meta = try RustBridge.inspectIPA(path: dest.path)
-            if let idx = installedApps.firstIndex(where: { $0.isSelfApp }) {
-                installedApps[idx].ipaLocalPath = dest.path
-                installedApps[idx].version = meta.displayVersion
-                persistState()
+            guard try checkedUpdate(dest) == update else { throw CoreError.validation("La copia del IPA no coincide con el archivo elegido.") }
+            if update.matchesInstalled(payload: runningPayload, receipt: state.installed) {
+                state.installed = update
+                try writeUpdateState(state)
+                if let idx = installedApps.firstIndex(where: { $0.isSelfApp }) {
+                    installedApps[idx].ipaLocalPath = dest.path
+                    persistState()
+                }
+                statusMessage = "Ya tienes esta compilación. IPA guardado. Usa Renovar para actualizar el perfil."
+            } else {
+                proposedUpdate = update
             }
-            self.statusMessage = "Copia del .ipa de AppLoader guardada (\(meta.formattedSize))."
-        } catch {
-            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func installSelfUpdate(_ update: SelfUpdate) {
+        guard let host = installedApps.first(where: { $0.isSelfApp }), !isBusy else { return }
+        Task {
+            let result = await performSerializedInstallOrRenewal(
+                ipaPath: archiveURL(update).path, bundleIdHint: host.bundleId,
+                appNameHint: "AppLoader", versionHint: update.version, increasedMemoryLimit: false,
+                isRenewal: false, isSelfApp: true, allowInteractive2FA: true, update: update
+            )
+            switch result {
+            case .success: statusMessage = "Vuelve a abrir AppLoader para verificar la actualización."
+            case .failure(let reason): errorMessage = reason
+            }
         }
+    }
+
+    private func checkpointUpdate(_ update: SelfUpdate) throws {
+        var state = try readUpdateState()
+        guard state.pending == nil, !update.matchesInstalled(payload: runningPayload, receipt: state.installed),
+              try checkedUpdate(archiveURL(update)) == update else {
+            throw CoreError.validation("El IPA cambió o ya está instalado. Vuelve a seleccionarlo.")
+        }
+        state.previousBundlePath = Bundle.main.bundlePath
+        state.pending = update
+        try writeUpdateState(state)
+    }
+
+    /// Solo al iniciar el proceso. Volver de Archivos o de la VPN no confirma nada.
+    private func reconcileUpdateOnLaunch() {
+        do {
+            var state = try readUpdateState()
+            guard let idx = installedApps.firstIndex(where: { $0.isSelfApp }) else { return }
+            if let pending = state.pending {
+                guard SelfUpdate.valid(pending.archive) else { throw CoreError.validation("Registro de actualización inválido.") }
+                if pending.payload == runningPayload && state.previousBundlePath != Bundle.main.bundlePath {
+                    state.installed = pending
+                    installedApps[idx].ipaLocalPath = archiveURL(pending).path
+                    installedApps[idx].lastAttemptResult = .succeeded
+                    statusMessage = "AppLoader \(pending.version) actualizado y verificado."
+                } else {
+                    let reason = "No se pudo confirmar la actualización de AppLoader. Revisa el IPA y la conexión local."
+                    installedApps[idx].lastAttemptResult = .failed(reason)
+                    errorMessage = reason
+                }
+                state.pending = nil
+                state.previousBundlePath = nil
+                try writeUpdateState(state)
+            }
+            // Nunca reinstalar automáticamente un respaldo anterior tras actualizar desde la PC.
+            if let installed = state.installed, installed.payload == runningPayload,
+               SelfUpdate.valid(installed.archive), FileManager.default.fileExists(atPath: archiveURL(installed).path) {
+                installedApps[idx].ipaLocalPath = archiveURL(installed).path
+            } else {
+                installedApps[idx].ipaLocalPath = ""
+            }
+            persistState()
+        } catch { errorMessage = error.localizedDescription }
     }
 
     // MARK: - Renewal Settings & Consent
@@ -436,6 +548,13 @@ final class AppViewModel: ObservableObject {
         defer { if access { pickedURL.stopAccessingSecurityScopedResource() } }
 
         do {
+            let source = try RustBridge.inspectIPA(path: pickedURL.path)
+            if source.bundleId == SelfUpdate.bundleID || source.bundleId == Bundle.main.bundleIdentifier {
+                selectedIpaMeta = nil
+                selectedIpaURL = nil
+                attachSelfIPA(from: pickedURL)
+                return
+            }
             let safeName = Validators.sanitizeFilename(pickedURL.lastPathComponent)
             let finalName = safeName.lowercased().hasSuffix(".ipa") ? safeName : "\(safeName).ipa"
             let dest = ipasDir.appendingPathComponent(finalName)
@@ -970,7 +1089,8 @@ final class AppViewModel: ObservableObject {
         increasedMemoryLimit: Bool,
         isRenewal: Bool,
         isSelfApp: Bool,
-        allowInteractive2FA: Bool
+        allowInteractive2FA: Bool,
+        update: SelfUpdate? = nil
     ) async -> OperationOutcome {
         await serializer.runSerialized {
             // 1. Validar pairing file
@@ -1083,8 +1203,39 @@ final class AppViewModel: ObservableObject {
                 return .failure(reason)
             }
 
-            // 6. Si es autorrenovación completa de iLoader, guardar checkpoint en disco ANTES de reemplazar el ejecutable
-            if isSelfApp, let bId = bundleIdHint {
+            // Antes del reemplazo, comprobar de nuevo el respaldo si falló la renovación rápida.
+            if isSelfApp && isRenewal {
+                let validBackup = await MainActor.run {
+                    guard let installed = try? self.readUpdateState().installed,
+                          installed.payload == self.runningPayload,
+                          let backup = try? self.checkedUpdate(URL(fileURLWithPath: ipaPath)) else { return false }
+                    return installed == backup
+                }
+                if !validBackup {
+                    let message = "El respaldo no coincide con AppLoader. Selecciona el IPA correcto antes de reinstalar."
+                    return await MainActor.run {
+                        self.isBusy = false
+                        self.progressStage = ""
+                        self.progressValue = 0
+                        self.recordAttemptOutcome(bundleId: bundleIdHint, outcome: .failed(message))
+                        return .failure(message)
+                    }
+                }
+            }
+
+            // 6. Guardar la operación antes de que iOS reemplace el ejecutable.
+            if let update {
+                do {
+                    try await self.checkpointUpdate(update)
+                } catch {
+                    return await MainActor.run {
+                        self.isBusy = false
+                        self.progressValue = 0
+                        self.progressStage = ""
+                        return .failure(error.localizedDescription)
+                    }
+                }
+            } else if isSelfApp, let bId = bundleIdHint {
                 await MainActor.run {
                     let prevExpiry = self.installedApps.first(where: { $0.bundleId == bId })?.expiresAt ?? Date()
                     self.pendingSelfRenewal = SelfRenewalCheckpoint(
@@ -1120,6 +1271,8 @@ final class AppViewModel: ObservableObject {
 
                 switch installRes {
                 case .success(let installed):
+                    // La prueba de la actualización es el nuevo proceso, no el callback del antiguo.
+                    if update != nil { return .success("AppLoader") }
                     let realExpiry = ProvisioningParser.parseISO8601(installed.expiresAt)
                     let now = Date()
                     let existing = self.installedApps.first(where: { $0.bundleId == installed.bundleId })
@@ -1155,6 +1308,11 @@ final class AppViewModel: ObservableObject {
 
                 case .failure(let err):
                     let human = ErrorTranslator.humanize(err.localizedDescription)
+                    if update != nil, var state = try? self.readUpdateState() {
+                        state.pending = nil
+                        state.previousBundlePath = nil
+                        try? self.writeUpdateState(state)
+                    }
                     if isSelfApp {
                         self.pendingSelfRenewal = nil
                     }

@@ -147,17 +147,17 @@ struct ALAppInitialsIcon: View {
     let name: String
     var size: CGFloat = 40
 
-    private var initials: String {
+    static func initials(of name: String) -> String {
         let words = name
             .split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" })
             .prefix(2)
         let letters = words.compactMap { $0.first }.map { String($0) }.joined()
         if letters.count >= 2 { return letters.uppercased() }
-        return String(name.prefix(2)).uppercased()
+        return name.isEmpty ? "?" : String(name.prefix(2)).uppercased()
     }
 
     var body: some View {
-        Text(initials.isEmpty ? "?" : initials)
+        Text(Self.initials(of: name))
             .font(.system(size: size * 0.36, weight: .semibold))
             .foregroundStyle(ALColor.textPrimary)
             .frame(width: size, height: size)

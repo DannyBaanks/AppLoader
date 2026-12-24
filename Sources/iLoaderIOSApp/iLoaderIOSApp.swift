@@ -2,7 +2,30 @@ import SwiftUI
 import UIKit
 import iLoaderIOSCore
 
+// Un icono de Inicio puede reanudar la misma escena del invitado. Ofrecer
+// la salida en el menú del icono de AppLoader sin tapar controles del invitado.
+final class AppLoaderSceneDelegate: NSObject, UIWindowSceneDelegate {
+    static let showLibrary = Notification.Name("dev.isyco.apploader.library")
+    /// Enlace con el que iOS arrancó AppLoader desde cero, conocido antes del primer cuadro.
+    @MainActor static var launchURL: URL?
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        let recognized = shortcutItem.type == Self.showLibrary.rawValue
+        if recognized { NotificationCenter.default.post(name: Self.showLibrary, object: nil) }
+        completionHandler(recognized)
+    }
+}
+
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = AppLoaderSceneDelegate.self
+        AppLoaderSceneDelegate.launchURL = options.urlContexts.first?.url
+        return config
+    }
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -22,6 +45,10 @@ struct iLoaderIOSApp: App {
         WindowGroup {
             RootTabView()
                 .environmentObject(vm)
+                .onOpenURL { vm.openGuestShortcut($0) }
+                .onReceive(NotificationCenter.default.publisher(for: AppLoaderSceneDelegate.showLibrary)) { _ in
+                    vm.activeGuestSession = nil
+                }
                 .onAppear {
                     BackgroundRenewalManager.shared.attach(viewModel: vm)
                 }
@@ -42,8 +69,12 @@ struct iLoaderIOSApp: App {
 struct RootTabView: View {
     @EnvironmentObject private var vm: AppViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var musicLibrary = LibraryStore()
     @State private var selectedTab = 0
+    /// Tapa la biblioteca mientras un icono de Inicio abre su app: al arrancar y en la foto que
+    /// iOS guarda al salir. Solo para quien ya usa esos iconos.
+    @State private var curtain = AppLoaderSceneDelegate.launchURL.flatMap(GuestShortcut.target) != nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -102,19 +133,55 @@ struct RootTabView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .fullScreenCover(item: $vm.activeGuestSession) { session in
-            ContainerGuestRunnerView(
-                session: session,
-                onClose: {
-                    vm.activeGuestSession = nil
-                },
-                onErrorRecorded: { msg in
-                    vm.recordContainerRuntimeError(
-                        bundleFolderName: session.record.bundleFolderName,
-                        message: msg
-                    )
+        .overlay {
+            if curtain {
+                let app = AppLoaderSceneDelegate.launchURL.flatMap(vm.guest(for:))
+                GuestSplash(app: app, bundleURL: app.map(vm.containerBundleURL(for:)))
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            switch phase {
+            case .background:
+                AppLoaderSceneDelegate.launchURL = nil
+                curtain = vm.usesHomeIcons
+            case .active:
+                // Un instante, por si detrás viene el enlace del icono.
+                Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    withAnimation(.easeOut(duration: 0.15)) { curtain = false }
                 }
-            )
+            default:
+                break
+            }
+        }
+        // Presentación única con `.id`: cambiar de invitado lo sustituye aquí mismo, sin pasar por la biblioteca.
+        .fullScreenCover(isPresented: Binding(
+            get: { vm.activeGuestSession != nil },
+            set: { if !$0 { vm.activeGuestSession = nil } }
+        )) {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let session = vm.activeGuestSession {
+                    ContainerGuestRunnerView(
+                        session: session,
+                        bundleURL: vm.containerBundleURL(for: session.record),
+                        onClose: {
+                            // El aviso de salida del invitado anterior puede llegar cuando ya abrió otro.
+                            if vm.activeGuestSession?.id == session.id { vm.activeGuestSession = nil }
+                        },
+                        onStarted: { pid in vm.guestDidStart(session: session.id, pid: pid) },
+                        onErrorRecorded: { msg in
+                            vm.recordContainerRuntimeError(
+                                session: session.id,
+                                bundleFolderName: session.record.bundleFolderName,
+                                message: msg
+                            )
+                        }
+                    )
+                    .id(session.id)
+                }
+            }
+            .modifier(ErrorAlert(vm: vm, inGuest: true))
         }
         .sheet(item: $vm.twoFactorPrompt) { prompt in
             TwoFactorSheetView(prompt: prompt) {
@@ -122,17 +189,13 @@ struct RootTabView: View {
             }
             .interactiveDismissDisabled()
         }
-        .alert(
-            "No se pudo completar",
-            isPresented: Binding(
-                get: { vm.errorMessage != nil },
-                set: { if !$0 { vm.errorMessage = nil } }
-            )
-        ) {
-            Button("Entendido", role: .cancel) { vm.errorMessage = nil }
-        } message: {
-            Text(vm.errorMessage ?? "")
+        .alert(item: $vm.proposedUpdate) { update in
+            Alert(title: Text("¿Actualizar AppLoader a \(update.version)?"),
+                  message: Text("IPA diferente · SHA-256 \(update.archive.prefix(12))…\nInstala solo un archivo de confianza. iOS cerrará la app. Ábrela de nuevo para verificar."),
+                  primaryButton: .default(Text("Instalar actualización")) { vm.installSelfUpdate(update) },
+                  secondaryButton: .cancel(Text("Cancelar")))
         }
+        .modifier(ErrorAlert(vm: vm, inGuest: false))
         .overlay(alignment: .top) {
             if let message = vm.statusMessage {
                 ALToast(text: message)
@@ -150,6 +213,26 @@ struct RootTabView: View {
             if !Task.isCancelled, vm.statusMessage == shown {
                 vm.statusMessage = nil
             }
+        }
+    }
+}
+
+/// El aviso sale sobre lo que esté al frente: lanzado desde la raíz, cerraba la app contenida abierta.
+private struct ErrorAlert: ViewModifier {
+    @ObservedObject var vm: AppViewModel
+    let inGuest: Bool
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "No se pudo completar",
+            isPresented: Binding(
+                get: { vm.errorMessage != nil && (vm.activeGuestSession != nil) == inGuest },
+                set: { if !$0 { vm.errorMessage = nil } }
+            )
+        ) {
+            Button("Entendido", role: .cancel) { vm.errorMessage = nil }
+        } message: {
+            Text(vm.errorMessage ?? "")
         }
     }
 }

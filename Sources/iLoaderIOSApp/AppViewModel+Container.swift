@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 import iLoaderIOSCore
 
@@ -398,7 +399,56 @@ extension AppViewModel {
 
     // MARK: - Launch, Resign, Backup & Delete Guest App
 
-    func launchContainerApp(_ record: ContainerAppRecord) {
+    func guest(for url: URL) -> ContainerAppRecord? {
+        guard let id = GuestShortcut.target(url) else { return nil }
+        return containerApps.first { UUID(uuidString: $0.dataUUID) == id }
+    }
+
+    var usesHomeIcons: Bool { UserDefaults.standard.bool(forKey: "usesHomeIcons") }
+
+    func openGuestShortcut(_ url: URL) {
+        guard GuestShortcut.target(url) != nil else { return }
+        UserDefaults.standard.set(true, forKey: "usesHomeIcons")
+        guard let record = guest(for: url) else {
+            errorMessage = "Esa app ya no está en AppLoader. Quita su icono de tu pantalla de inicio, o instálala otra vez y agrega el icono nuevo."
+            return
+        }
+        if let active = activeGuestSession, active.record.dataUUID == record.dataUUID, active.isRunning {
+            activeGuestSession?.showsHostMenu = false
+            return
+        }
+        guard !isBusy else {
+            pendingShortcut = url
+            statusMessage = "\(record.appName) se abre en cuanto termine."
+            return
+        }
+        if case .interrupted = record.status {
+            errorMessage = "\(record.appName) quedó a medio instalar. Vuelve a agregarla en AppLoader; sus datos se conservan."
+            return
+        }
+        guard !record.needsResign(activeCertSerial: lastKnownCertSerial) else {
+            errorMessage = "Hay que volver a firmar \(record.appName). Toca Firmar en la lista y después abre su icono."
+            return
+        }
+        // Si había otra app contenida, esta la reemplaza (la vista anterior termina su proceso).
+        // Sin animación: desde su icono debe sentirse como abrir la app, no como entrar a AppLoader.
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { launchContainerApp(record, showsHostMenu: false) }
+    }
+
+    func guestDidStart(session id: UUID, pid: Int) {
+        guard let active = activeGuestSession, active.id == id else { return }
+        activeGuestSession?.pid = pid
+        if let idx = containerApps.firstIndex(where: { $0.bundleFolderName == active.record.bundleFolderName }),
+           case .error = containerApps[idx].status {
+            containerApps[idx].status = .ready
+            containerApps[idx].lastError = nil
+            persistState()
+        }
+    }
+
+    func launchContainerApp(_ record: ContainerAppRecord, showsHostMenu: Bool = true) {
         refreshLiveProcessDetection()
         guard ContainerHostBridge.isRuntimeCompiled else {
             self.errorMessage = ContainerHostError.runtimeDisabled.localizedDescription
@@ -422,6 +472,7 @@ extension AppViewModel {
         }
 
         self.activeGuestSession = ActiveGuestLaunchSession(
+            showsHostMenu: showsHostMenu,
             record: record,
             lcHomePath: lcHomeDir.path,
             guestBundlePath: bundleURL.path,
@@ -429,7 +480,8 @@ extension AppViewModel {
         )
     }
 
-    func recordContainerRuntimeError(bundleFolderName: String, message: String) {
+    func recordContainerRuntimeError(session id: UUID, bundleFolderName: String, message: String) {
+        if activeGuestSession?.id == id { activeGuestSession?.failed = true }
         if let idx = containerApps.firstIndex(where: { $0.bundleFolderName == bundleFolderName }) {
             containerApps[idx].lastError = message
             containerApps[idx].status = .error(message)

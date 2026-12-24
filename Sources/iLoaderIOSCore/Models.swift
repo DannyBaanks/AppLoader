@@ -57,6 +57,7 @@ public struct IpaMetadata: Codable, Equatable, Sendable {
     public let hasExtensions: Bool
     public let extensionNames: [String]
     public let isEncryptedFairplay: Bool
+    public let appLoaderPayloadSha256: String?
 
     public init(
         appName: String,
@@ -69,7 +70,8 @@ public struct IpaMetadata: Codable, Equatable, Sendable {
         estimatedUnpackedBytes: UInt64 = 0,
         hasExtensions: Bool = false,
         extensionNames: [String] = [],
-        isEncryptedFairplay: Bool = false
+        isEncryptedFairplay: Bool = false,
+        appLoaderPayloadSha256: String? = nil
     ) {
         self.appName = appName
         self.bundleId = bundleId
@@ -82,11 +84,12 @@ public struct IpaMetadata: Codable, Equatable, Sendable {
         self.hasExtensions = hasExtensions
         self.extensionNames = extensionNames
         self.isEncryptedFairplay = isEncryptedFairplay
+        self.appLoaderPayloadSha256 = appLoaderPayloadSha256
     }
 
     private enum CodingKeys: String, CodingKey {
         case appName, bundleId, version, shortVersion, minOs, executable, sizeBytes
-        case estimatedUnpackedBytes, hasExtensions, extensionNames, isEncryptedFairplay
+        case estimatedUnpackedBytes, hasExtensions, extensionNames, isEncryptedFairplay, appLoaderPayloadSha256
     }
 
     public init(from decoder: Decoder) throws {
@@ -102,6 +105,7 @@ public struct IpaMetadata: Codable, Equatable, Sendable {
         self.hasExtensions = try c.decodeIfPresent(Bool.self, forKey: .hasExtensions) ?? false
         self.extensionNames = try c.decodeIfPresent([String].self, forKey: .extensionNames) ?? []
         self.isEncryptedFairplay = try c.decodeIfPresent(Bool.self, forKey: .isEncryptedFairplay) ?? false
+        self.appLoaderPayloadSha256 = try c.decodeIfPresent(String.self, forKey: .appLoaderPayloadSha256)
     }
 
     public var displayVersion: String {

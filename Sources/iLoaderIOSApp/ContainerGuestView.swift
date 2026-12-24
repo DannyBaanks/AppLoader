@@ -5,15 +5,21 @@ import iLoaderIOSCore
 struct ActiveGuestLaunchSession: Identifiable {
     let id = UUID()
     var showsHostMenu: Bool = true
+    var pid: Int = 0
+    var failed = false
     let record: ContainerAppRecord
     let lcHomePath: String
     let guestBundlePath: String
     let guestDataPath: String
+
+    /// iOS puede matar al invitado con AppLoader en segundo plano; entonces hay que abrirlo de nuevo.
+    var isRunning: Bool { !failed && (pid == 0 || getpgid(pid_t(pid)) > 0) }
 }
 
 struct ContainerGuestRunnerView: View {
     let session: ActiveGuestLaunchSession
     let onClose: () -> Void
+    let onStarted: (Int) -> Void
     let onErrorRecorded: (String) -> Void
 
     @State private var statusText: String = "Iniciando LiveProcess aislado…"
@@ -39,6 +45,7 @@ struct ContainerGuestRunnerView: View {
                     case .started(let pid, let msg):
                         self.runningPid = pid
                         self.statusText = msg
+                        onStarted(pid)
                     case .error(let msg):
                         self.runtimeError = msg
                         self.statusText = "Error de ejecución"

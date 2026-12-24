@@ -1,25 +1,66 @@
+import Network
 import SafariServices
 import SwiftUI
+import iLoaderIOSCore
 
-// LiveContainer entrega su Web Clip a Safari con este MIME data URL.
-// iOS muestra el mismo aviso de perfil descargado y lo instala desde Ajustes.
+// SFSafariViewController solo acepta http(s): con una URL `data:` lanza una excepción y cierra la app.
+// Un servidor que solo escucha en 127.0.0.1 y vive mientras la hoja está abierta le entrega el perfil.
 @MainActor
 final class GuestShortcutInstaller: ObservableObject {
     struct Page: Identifiable { let id: URL }
     @Published var page: Page?
     @Published var error: String?
+    @Published private(set) var delivered = false
+    private var listener: NWListener?
 
     func start(profile: Data) {
-        let encoded = profile.base64EncodedString()
-        guard let url = URL(string: "data:application/x-apple-aspen-config;base64," + encoded) else {
-            error = "No se pudo preparar el acceso a Inicio."
-            return
-        }
+        stop()
         error = nil
-        page = Page(id: url)
+        delivered = false
+        let path = "/" + UUID().uuidString + ".mobileconfig"
+        do {
+            let params = NWParameters.tcp
+            params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            let listener = try NWListener(using: params)
+            listener.newConnectionHandler = { [weak self] conn in
+                conn.start(queue: .main)
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
+                    guard let data else { return conn.cancel() }
+                    let reply = GuestShortcut.httpResponse(to: data, path: path, profile: profile)
+                    conn.send(content: reply, completion: .contentProcessed { _ in
+                        conn.cancel()
+                        if reply.count > profile.count { Task { @MainActor in self?.delivered = true } }
+                    })
+                }
+            }
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                Task { @MainActor in
+                    guard let self, let listener, self.listener === listener else { return }
+                    switch state {
+                    case .ready:
+                        guard self.page == nil, let port = listener.port?.rawValue,
+                              let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { return }
+                        self.page = Page(id: url)
+                    case .failed:
+                        self.stop()
+                        self.error = "No se pudo preparar el acceso a Inicio. Inténtalo de nuevo."
+                    default:
+                        break
+                    }
+                }
+            }
+            self.listener = listener
+            listener.start(queue: .main)
+        } catch {
+            self.error = "No se pudo preparar el acceso a Inicio. Inténtalo de nuevo."
+        }
     }
 
-    func stop() { page = nil }
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        page = nil
+    }
 }
 
 struct GuestProfileBrowser: UIViewControllerRepresentable {

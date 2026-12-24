@@ -43,6 +43,8 @@ final class AppViewModel: ObservableObject {
     @Published var lastSignedIpaURL: URL?
 
     @Published var activeGuestSession: ActiveGuestLaunchSession?
+    /// Icono de Inicio tocado mientras AppLoader firmaba o instalaba; se abre al terminar.
+    var pendingShortcut: URL?
     @Published var lastExportedContainerBackupURL: URL?
     @Published var jitlessDiagnostic: JITLessDiagnosticResult?
     @Published var securityAuditResult: LiveProcessSecurityAuditResult?
@@ -51,6 +53,10 @@ final class AppViewModel: ObservableObject {
     @Published var isBusy: Bool = false {
         didSet {
             UIApplication.shared.isIdleTimerDisabled = isBusy
+            if !isBusy, let url = pendingShortcut {
+                pendingShortcut = nil
+                Task { self.openGuestShortcut(url) }
+            }
         }
     }
     @Published var progressValue: Float = 0

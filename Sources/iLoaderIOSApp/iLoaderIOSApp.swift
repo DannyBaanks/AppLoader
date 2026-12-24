@@ -126,19 +126,33 @@ struct RootTabView: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .fullScreenCover(item: $vm.activeGuestSession) { session in
-            ContainerGuestRunnerView(
-                session: vm.activeGuestSession ?? session,
-                onClose: {
-                    vm.activeGuestSession = nil
-                },
-                onErrorRecorded: { msg in
-                    vm.recordContainerRuntimeError(
-                        bundleFolderName: session.record.bundleFolderName,
-                        message: msg
+        // Presentación única con `.id`: cambiar de invitado lo sustituye aquí mismo, sin pasar por la biblioteca.
+        .fullScreenCover(isPresented: Binding(
+            get: { vm.activeGuestSession != nil },
+            set: { if !$0 { vm.activeGuestSession = nil } }
+        )) {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let session = vm.activeGuestSession {
+                    ContainerGuestRunnerView(
+                        session: session,
+                        onClose: {
+                            // El aviso de salida del invitado anterior puede llegar cuando ya abrió otro.
+                            if vm.activeGuestSession?.id == session.id { vm.activeGuestSession = nil }
+                        },
+                        onStarted: { pid in vm.guestDidStart(session: session.id, pid: pid) },
+                        onErrorRecorded: { msg in
+                            vm.recordContainerRuntimeError(
+                                session: session.id,
+                                bundleFolderName: session.record.bundleFolderName,
+                                message: msg
+                            )
+                        }
                     )
+                    .id(session.id)
                 }
-            )
+            }
+            .modifier(ErrorAlert(vm: vm, inGuest: true))
         }
         .sheet(item: $vm.twoFactorPrompt) { prompt in
             TwoFactorSheetView(prompt: prompt) {
@@ -152,17 +166,7 @@ struct RootTabView: View {
                   primaryButton: .default(Text("Instalar actualización")) { vm.installSelfUpdate(update) },
                   secondaryButton: .cancel(Text("Cancelar")))
         }
-        .alert(
-            "No se pudo completar",
-            isPresented: Binding(
-                get: { vm.errorMessage != nil },
-                set: { if !$0 { vm.errorMessage = nil } }
-            )
-        ) {
-            Button("Entendido", role: .cancel) { vm.errorMessage = nil }
-        } message: {
-            Text(vm.errorMessage ?? "")
-        }
+        .modifier(ErrorAlert(vm: vm, inGuest: false))
         .overlay(alignment: .top) {
             if let message = vm.statusMessage {
                 ALToast(text: message)
@@ -180,6 +184,26 @@ struct RootTabView: View {
             if !Task.isCancelled, vm.statusMessage == shown {
                 vm.statusMessage = nil
             }
+        }
+    }
+}
+
+/// El aviso sale sobre lo que esté al frente: lanzado desde la raíz, cerraba la app contenida abierta.
+private struct ErrorAlert: ViewModifier {
+    @ObservedObject var vm: AppViewModel
+    let inGuest: Bool
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "No se pudo completar",
+            isPresented: Binding(
+                get: { vm.errorMessage != nil && (vm.activeGuestSession != nil) == inGuest },
+                set: { if !$0 { vm.errorMessage = nil } }
+            )
+        ) {
+            Button("Entendido", role: .cancel) { vm.errorMessage = nil }
+        } message: {
+            Text(vm.errorMessage ?? "")
         }
     }
 }

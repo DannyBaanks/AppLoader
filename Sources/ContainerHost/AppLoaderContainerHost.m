@@ -380,12 +380,11 @@ void al_run_liveprocess_security_audit(
 }
 
 - (void)emitEvent:(int)kind pid:(int)pid message:(NSString *)msg {
-    al_scene_event_callback_t cb = self.eventCallback;
-    void *ctx = self.eventCtx;
-    if (!cb) return;
     NSString *safeMsg = msg ?: @"";
     dispatch_async(dispatch_get_main_queue(), ^{
-        cb(kind, pid, safeMsg.UTF8String, ctx);
+        // Se lee aquí: terminateGuest lo anula antes de que Swift libere ctx.
+        al_scene_event_callback_t cb = self.eventCallback;
+        if (cb) cb(kind, pid, safeMsg.UTF8String, self.eventCtx);
     });
 }
 
@@ -606,6 +605,7 @@ void al_run_liveprocess_security_audit(
 
 - (void)terminateGuest {
     self.reportedError = YES;
+    self.eventCallback = NULL;
     if (self.extension && self.pid > 0 && getpgid(self.pid) > 0) {
         [self.extension _kill:SIGTERM];
         NSExtension *ext = self.extension;

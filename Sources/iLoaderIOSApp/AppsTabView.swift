@@ -110,6 +110,7 @@ struct AppsTabView: View {
                             ForEach(visibleContainerApps) { app in
                                 ContainerAppRow(
                                     app: app,
+                                    bundleURL: vm.containerBundleURL(for: app),
                                     activeCertSerial: vm.lastKnownCertSerial,
                                     isBusy: vm.isBusy,
                                     canLaunch: vm.liveProcessBundleId != nil,
@@ -222,6 +223,7 @@ struct AppsTabView: View {
             .sheet(item: $selectedContainerForDetails) { app in
                 ContainerAppDetailSheet(
                     app: vm.containerApps.first(where: { $0.bundleFolderName == app.bundleFolderName }) ?? app,
+                    bundleURL: vm.containerBundleURL(for: app),
                     activeCertSerial: vm.lastKnownCertSerial,
                     backupURL: vm.lastExportedContainerBackupURL,
                     isBusy: vm.isBusy,
@@ -596,6 +598,7 @@ private struct NativeAppRow: View {
 
 private struct ContainerAppRow: View {
     let app: ContainerAppRecord
+    let bundleURL: URL
     let activeCertSerial: String?
     let isBusy: Bool
     let canLaunch: Bool
@@ -623,7 +626,7 @@ private struct ContainerAppRow: View {
         HStack(spacing: ALSpacing.md) {
             Button(action: onOpenDetails) {
                 HStack(spacing: ALSpacing.md) {
-                    ALAppInitialsIcon(name: app.appName)
+                    GuestIconView(app: app, bundleURL: bundleURL)
                     VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                         Text(app.appName)
                             .font(.body.weight(.medium))
@@ -793,6 +796,7 @@ private struct NativeAppDetailSheet: View {
 
 private struct ContainerAppDetailSheet: View {
     let app: ContainerAppRecord
+    let bundleURL: URL
     let activeCertSerial: String?
     let backupURL: URL?
     let isBusy: Bool
@@ -817,17 +821,7 @@ private struct ContainerAppDetailSheet: View {
         do {
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("Inicio-" + id.uuidString + ".mobileconfig")
-            let image = app.bundleId == "dev.isyco.isymusic" ? UIImage(named: "ISyMusic-180") : nil
-            let icon = image ?? UIGraphicsImageRenderer(size: CGSize(width: 90, height: 90)).image { ctx in
-                UIColor.systemIndigo.setFill()
-                ctx.fill(CGRect(x: 0, y: 0, width: 90, height: 90))
-                let title = String(app.appName.prefix(1)).uppercased() as NSString
-                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 48),
-                                                          .foregroundColor: UIColor.white]
-                let size = title.size(withAttributes: attrs)
-                title.draw(at: CGPoint(x: (90-size.width)/2, y: (90-size.height)/2), withAttributes: attrs)
-            }
-            guard let png = icon.pngData() else { throw CocoaError(.fileWriteUnknown) }
+            let png = GuestIcon.homeScreenPNG(for: app, in: bundleURL)
             let profile = try GuestShortcut.profile(id: id, name: app.appName, icon: png)
             try profile.write(to: file, options: .atomic)
             profileURL = file
@@ -901,7 +895,9 @@ private struct ContainerAppDetailSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Toca Agregar a Inicio y permite la descarga. Luego ve a Ajustes → Perfil descargado → Instalar. El icono abre esta app sin el botón flotante.")
+                    Text(installer.delivered
+                         ? "Falta un paso: abre Ajustes → Perfil descargado → Instalar. El icono aparece en tu pantalla de inicio."
+                         : "Toca Agregar a Inicio y permite la descarga. Luego ve a Ajustes → Perfil descargado → Instalar. El icono abre esta app sin el botón flotante.")
                 }
                 .onAppear { prepareShortcut() }
                 .sheet(item: $installer.page, onDismiss: { installer.stop() }) { page in

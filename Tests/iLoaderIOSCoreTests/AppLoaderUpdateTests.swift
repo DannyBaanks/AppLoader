@@ -20,6 +20,33 @@ final class AppLoaderUpdateTests: XCTestCase {
         }
     }
 
+    func testLocalServerOnlyDeliversTheProfile() {
+        let profile = Data("perfil".utf8)
+        func ask(_ line: String) -> String {
+            let request = Data((line + "\r\nHost: 127.0.0.1\r\n\r\n").utf8)
+            return String(decoding: GuestShortcut.httpResponse(to: request, path: "/uno.mobileconfig", profile: profile), as: UTF8.self)
+        }
+        let ok = ask("GET /uno.mobileconfig HTTP/1.1")
+        XCTAssertTrue(ok.hasPrefix("HTTP/1.1 200 OK\r\nContent-Type: application/x-apple-aspen-config\r\nContent-Length: 6\r\n"))
+        XCTAssertTrue(ok.hasSuffix("\r\n\r\nperfil"))
+        XCTAssertTrue(ask("HEAD /uno.mobileconfig HTTP/1.1").hasSuffix("\r\n\r\n"))
+        for bad in ["GET / HTTP/1.1", "GET /favicon.ico HTTP/1.1", "POST /uno.mobileconfig HTTP/1.1", ""] {
+            XCTAssertTrue(ask(bad).hasPrefix("HTTP/1.1 404"), bad)
+            XCTAssertFalse(ask(bad).contains("perfil"), bad)
+        }
+    }
+
+    func testIconNamesPreferTheLargestPrimaryIcon() {
+        XCTAssertEqual(GuestShortcut.iconNames(info: [:]), [])
+        XCTAssertEqual(GuestShortcut.iconNames(info: [
+            "CFBundleIcons": ["CFBundlePrimaryIcon": [
+                "CFBundleIconFiles": ["AppIcon20x20", "AppIcon60x60"], "CFBundleIconName": "AppIcon"]],
+            "CFBundleIcons~ipad": ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["AppIcon60x60", "AppIcon76x76"]]],
+            "CFBundleIconFile": "Icon.png"
+        ]), ["AppIcon60x60", "AppIcon20x20", "AppIcon", "AppIcon76x76", "Icon"])
+        XCTAssertEqual(GuestShortcut.iconNames(info: ["CFBundleIconFiles": ["../fuera", "Icon"]]), ["Icon"])
+    }
+
     private let a = String(repeating: "a", count: 64)
     private let b = String(repeating: "b", count: 64)
 

@@ -899,10 +899,6 @@ private struct ContainerAppDetailSheet: View {
                          ? "Falta un paso: abre Ajustes → Perfil descargado → Instalar. El icono aparece en tu pantalla de inicio."
                          : "Toca Agregar a Inicio y permite la descarga. Luego ve a Ajustes → Perfil descargado → Instalar. El icono abre esta app sin el botón flotante.")
                 }
-                .onAppear { prepareShortcut() }
-                .sheet(item: $installer.page, onDismiss: { installer.stop() }) { page in
-                    GuestProfileBrowser(url: page.id).ignoresSafeArea()
-                }
 
                 Section {
                     Button {
@@ -960,6 +956,12 @@ private struct ContainerAppDetailSheet: View {
                         Text("Eliminar")
                     }
                 }
+            }
+            // En la `Section` estos modificadores se repiten en cada fila: salían varias hojas a la vez
+            // y SwiftUI cerraba todas, también esta.
+            .onAppear { prepareShortcut() }
+            .fullScreenCover(item: $installer.page, onDismiss: { installer.stop() }) { page in
+                GuestProfileBrowser(url: page.id).ignoresSafeArea()
             }
             .navigationTitle(app.appName)
             .navigationBarTitleDisplayMode(.inline)

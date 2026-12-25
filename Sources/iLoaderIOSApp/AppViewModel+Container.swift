@@ -573,6 +573,186 @@ extension AppViewModel {
         }
     }
 
+    /// Island ISyCo: clona un invitado ya instalado copiando su bundle ya firmado.
+    /// El clon nace aislado: carpeta propia, dataUUID nuevo (datos vacios o copia),
+    /// keychainGroupId libre y acceso a Inicio propio. No gasta firma ni App ID:
+    /// la firma JIT-less viaja con la copia y el proceso es LiveProcess por sesion.
+    func cloneContainerApp(_ record: ContainerAppRecord, copyData: Bool = false) {
+        let srcBundle = containerBundleURL(for: record)
+        guard FileManager.default.fileExists(atPath: srcBundle.path) else {
+            self.errorMessage = "No se encontro el bundle de \(record.appName) para clonar."
+            return
+        }
+        let usedGroups = Set(containerApps.map(\.keychainGroupId))
+        guard let group = (1...127).first(where: { !usedGroups.contains($0) }) else {
+            self.errorMessage = "Sin grupos de llavero libres (127): no se puede aislar otro clon."
+            return
+        }
+        var n = containerApps.filter { $0.bundleId == record.bundleId }.count + 1
+        var folder = "\(Validators.sanitizeFilename(record.bundleId)).clone\(n).app"
+        while containerApps.contains(where: { $0.bundleFolderName == folder }) {
+            n += 1
+            folder = "\(Validators.sanitizeFilename(record.bundleId)).clone\(n).app"
+        }
+        let destBundle = lcAppsDir.appendingPathComponent(folder, isDirectory: true)
+        let newDataUUID = UUID().uuidString
+        let destData = lcDataDir.appendingPathComponent(newDataUUID, isDirectory: true)
+        do {
+            try FileManager.default.copyItem(at: srcBundle, to: destBundle)
+            if copyData {
+                try FileManager.default.copyItem(at: containerDataURL(for: record), to: destData)
+            } else {
+                try FileManager.default.createDirectory(at: destData, withIntermediateDirectories: true)
+            }
+            // El bundle copiado trae el LCDataUUID del original: reescribirlo o el
+            // clon compartiria datos. Igual el LCContainerInfo con su grupo propio.
+            let appInfoURL = destBundle.appendingPathComponent("LCAppInfo.plist")
+            if let data = try? Data(contentsOf: appInfoURL),
+               var info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+                info["LCDataUUID"] = newDataUUID
+                let out = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                try out.write(to: appInfoURL, options: .atomic)
+            }
+            for sub in ["Documents", "Library/Caches", "Library/Cookies", "Library/Preferences", "SystemData"] {
+                try FileManager.default.createDirectory(at: destData.appendingPathComponent(sub, isDirectory: true), withIntermediateDirectories: true)
+            }
+            let containerInfo: [String: Any] = [
+                "name": "\(record.appName) clon \(n)",
+                "keychainGroupId": group,
+                "isolateKeychain": true,
+                "spoofIdentifierForVendor": false,
+            ]
+            let ciData = try PropertyListSerialization.data(fromPropertyList: containerInfo, format: .xml, options: 0)
+            try ciData.write(to: destData.appendingPathComponent("LCContainerInfo.plist"), options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: destBundle)
+            try? FileManager.default.removeItem(at: destData)
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
+            return
+        }
+        let clone = ContainerAppRecord(
+            bundleId: record.bundleId,
+            appName: "\(record.appName) clon \(n)",
+            version: record.version,
+            bundleFolderName: folder,
+            dataUUID: newDataUUID,
+            keychainGroupId: group,
+            importedAt: Date(),
+            lastLaunchedAt: nil,
+            lastSignedAt: record.lastSignedAt,
+            signedCertSerial: record.signedCertSerial,
+            signedTeamId: record.signedTeamId,
+            sizeBytes: record.sizeBytes,
+            sourceIpaBackupPath: record.sourceIpaBackupPath,
+            iconRelativePath: record.iconRelativePath,
+            hasExtensions: record.hasExtensions,
+            extensionNames: record.extensionNames,
+            status: .ready,
+            lastError: nil,
+            compatibilityNotes: record.compatibilityNotes
+        )
+        containerApps.insert(clone, at: 0)
+        persistState()
+        self.statusMessage = "\(clone.appName) creado: datos y llavero aislados, sin gastar firma."
+        // Sin refirma: demostrado 25 dic 2026 en iPhone, el clon corre tras
+        // reescribir LCDataUUID (la firma JIT-less no sella LCAppInfo.plist).
+        // Refirmar solo pediria login de Apple ID sin necesidad.
+    }
+
+    /// Autoreplicacion Island: AppLoader se copia a si misma como invitada.
+    /// La replica es un contenedor mas (datos/llavero propios, proceso
+    /// LiveProcess unico) que se trata como AppLoader pero sirve a un solo
+    /// proceso; desde ella se cargan apps encima sin gastar otra firma.
+    func replicateSelfApp() {
+        let srcBundle = Bundle.main.bundleURL
+        let bundleId = Bundle.main.bundleIdentifier ?? "dev.isyco.iloaderios"
+        let usedGroups = Set(containerApps.map(\.keychainGroupId))
+        guard let group = (1...127).first(where: { !usedGroups.contains($0) }) else {
+            self.errorMessage = "Sin grupos de llavero libres (127): no se puede aislar la replica."
+            return
+        }
+        var n = containerApps.filter { $0.bundleId == bundleId }.count + 2
+        var folder = "\(Validators.sanitizeFilename(bundleId)).replica\(n).app"
+        while containerApps.contains(where: { $0.bundleFolderName == folder }) {
+            n += 1
+            folder = "\(Validators.sanitizeFilename(bundleId)).replica\(n).app"
+        }
+        let destBundle = lcAppsDir.appendingPathComponent(folder, isDirectory: true)
+        let newDataUUID = UUID().uuidString
+        let destData = lcDataDir.appendingPathComponent(newDataUUID, isDirectory: true)
+        let replicaName = "AppLoader replica \(n)"
+        do {
+            try FileManager.default.createDirectory(at: lcAppsDir, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: srcBundle, to: destBundle)
+            try FileManager.default.createDirectory(at: destData, withIntermediateDirectories: true)
+            let appInfo: [String: Any] = [
+                "LCDataUUID": newDataUUID,
+                "LCOrignalBundleIdentifier": bundleId,
+                "doUseLCBundleId": false,
+                "dontInjectTweakLoader": true,
+                "dontLoadTweakLoader": true,
+                "isJITNeeded": false,
+                "hideLiveContainer": false,
+                "helperProcessesSupport": false,
+                "doSymlinkInbox": false,
+            ]
+            let aiData = try PropertyListSerialization.data(fromPropertyList: appInfo, format: .xml, options: 0)
+            try aiData.write(to: destBundle.appendingPathComponent("LCAppInfo.plist"), options: .atomic)
+            for sub in ["Documents", "Library/Caches", "Library/Cookies", "Library/Preferences", "SystemData"] {
+                try FileManager.default.createDirectory(at: destData.appendingPathComponent(sub, isDirectory: true), withIntermediateDirectories: true)
+            }
+            let containerInfo: [String: Any] = [
+                "name": replicaName,
+                "keychainGroupId": group,
+                "isolateKeychain": true,
+                "spoofIdentifierForVendor": false,
+            ]
+            let ciData = try PropertyListSerialization.data(fromPropertyList: containerInfo, format: .xml, options: 0)
+            try ciData.write(to: destData.appendingPathComponent("LCContainerInfo.plist"), options: .atomic)
+            // El ejecutable principal es MH_EXECUTE: LiveProcess hace dlopen y
+            // dyld lo rechaza ("cannot dlopen a main executable", medido 25 dic).
+            // Convertir a MH_DYLIB como el importador; la refirma va despues.
+            let execName = Bundle.main.object(forInfoDictionaryKey: "CFBundleExecutable") as? String ?? "iLoaderIOS"
+            _ = try ContainerHostBridge.patchMachO(
+                execPath: destBundle.appendingPathComponent(execName).path,
+                injectTweaks: false
+            )
+        } catch {
+            try? FileManager.default.removeItem(at: destBundle)
+            try? FileManager.default.removeItem(at: destData)
+            self.errorMessage = ErrorTranslator.humanize(error.localizedDescription)
+            return
+        }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let replica = ContainerAppRecord(
+            bundleId: bundleId,
+            appName: replicaName,
+            version: version,
+            bundleFolderName: folder,
+            dataUUID: newDataUUID,
+            keychainGroupId: group,
+            importedAt: Date(),
+            lastLaunchedAt: nil,
+            lastSignedAt: Date(),
+            signedCertSerial: lastKnownCertSerial,
+            signedTeamId: nil,
+            sizeBytes: 0,
+            sourceIpaBackupPath: "",
+            iconRelativePath: nil,
+            hasExtensions: true,
+            extensionNames: ["LiveProcess"],
+            status: .ready,
+            lastError: nil,
+            compatibilityNotes: ["Replica de AppLoader dentro de AppLoader: un solo proceso LiveProcess; sus extensiones no se registran en iOS." ]
+        )
+        containerApps.insert(replica, at: 0)
+        persistState()
+        self.statusMessage = "\(replicaName) creada: AppLoader dentro de AppLoader, sin gastar firma."
+        // El parche Mach-O rompe la firma copiada: refirmar la replica con el
+        // mismo certificado (sin App ID nuevo), como al importar una invitada.
+        resignContainerApp(replica)
+    }
+
     func deleteContainerApp(_ record: ContainerAppRecord, deleteData: Bool) {
         let bundleURL = containerBundleURL(for: record)
         let dataURL = containerDataURL(for: record)

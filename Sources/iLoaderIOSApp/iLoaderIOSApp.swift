@@ -95,6 +95,12 @@ struct RootTabView: View {
                         Label("Ajustes", systemImage: "gearshape.fill")
                     }
                     .tag(3)
+
+                ModulesTabView()
+                    .tabItem {
+                        Label("Modulos", systemImage: "square.stack.3d.up.fill")
+                    }
+                    .tag(4)
             }
 
             if vm.isBusy {

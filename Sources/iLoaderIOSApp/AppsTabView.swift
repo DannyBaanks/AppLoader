@@ -208,6 +208,10 @@ struct AppsTabView: View {
                         selectedNativeForDetails = nil
                         showSelfIpaPicker = true
                     },
+                    onReplicateSelf: {
+                        selectedNativeForDetails = nil
+                        vm.replicateSelfApp()
+                    },
                     onReinstallBundled: bundledDef == nil ? nil : {
                         if let def = bundledDef {
                             Task { await vm.installBundledApp(def, interactive2FA: true) }
@@ -243,6 +247,10 @@ struct AppsTabView: View {
                     onDelete: {
                         selectedContainerForDetails = nil
                         containerPendingDelete = app
+                    },
+                    onClone: {
+                        selectedContainerForDetails = nil
+                        vm.cloneContainerApp(app)
                     }
                 )
             }
@@ -675,6 +683,7 @@ private struct NativeAppDetailSheet: View {
     let onRenew: () -> Void
     let onToggleAutoRenew: (Bool) -> Void
     let onAttachSelfIpa: () -> Void
+    var onReplicateSelf: (() -> Void)? = nil
     let onReinstallBundled: (() -> Void)?
     let onRemove: (() -> Void)?
 
@@ -735,6 +744,13 @@ private struct NativeAppDetailSheet: View {
                             onAttachSelfIpa()
                         } label: {
                             Label("Actualizar AppLoader con un .ipa", systemImage: "arrow.up.doc")
+                        }
+                        if let onReplicateSelf {
+                            Button {
+                                onReplicateSelf()
+                            } label: {
+                                Label("Autoreplicar (Island)", systemImage: "square.on.square")
+                            }
                         }
                     } footer: {
                         Text("Si coincide, se guarda como respaldo. Si cambia, podrás instalarlo y verificarlo al volver a abrir AppLoader.")
@@ -802,6 +818,7 @@ private struct ContainerAppDetailSheet: View {
     let onUpdateIpa: () -> Void
     let onBackupData: () -> Void
     let onDelete: () -> Void
+    let onClone: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -861,6 +878,13 @@ private struct ContainerAppDetailSheet: View {
                         onUpdateIpa()
                     } label: {
                         Label("Actualizar con otro .ipa", systemImage: "arrow.up.doc")
+                    }
+                    .disabled(isBusy)
+
+                    Button {
+                        onClone()
+                    } label: {
+                        Label("Clonar (Island)", systemImage: "square.on.square")
                     }
                     .disabled(isBusy)
                 } footer: {

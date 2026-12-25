@@ -11,3 +11,4 @@ xtool/
 rust-core/target/
 .DS_Store
 /.isymcp-duet
+.home-build/

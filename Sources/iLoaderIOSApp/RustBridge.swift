@@ -91,6 +91,8 @@ enum RustBridge {
         tfaHandler: @escaping (String) -> String?
     ) throws -> LoginInfo {
         let box = TwoFactorBox(tfaHandler)
+        // Rust puede solicitar 2FA hasta que vuelve la llamada síncrona.
+        defer { withExtendedLifetime(box) {} }
         let ctx = Unmanaged.passUnretained(box).toOpaque()
         let json = email.withCString { ePtr in
             password.withCString { pPtr in

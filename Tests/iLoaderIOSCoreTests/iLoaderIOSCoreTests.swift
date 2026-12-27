@@ -70,8 +70,8 @@ final class iLoaderIOSCoreTests: XCTestCase {
         XCTAssertTrue(anisette.contains("Anisette"))
 
         // La causa va en el segundo nivel del reporte: antes se perdía detrás de una línea «│».
-        let chained = ErrorTranslator.humanize("Error al iniciar sesión en Apple ID:\n ● Failed to log in to Apple ID\n ├ /home/u/.cargo/registry/src/isideload/a.rs:206\n │\n ● HTTP 503 Service Unavailable\n ╰ b.rs:1")
-        XCTAssertEqual(chained, "Error al iniciar sesión en Apple ID: — Failed to log in to Apple ID — HTTP 503 Service Unavailable")
+        let chained = ErrorTranslator.humanize("Error al iniciar sesión en Apple ID:\n ● Failed to log in to Apple ID\n ├ /home/u/.cargo/registry/src/isideload/a.rs:206\n │\n ● HTTP 503 Service Unavailable for https://example.invalid/?account=private\n ╰ b.rs:1")
+        XCTAssertEqual(chained, "Inicio de sesión con Apple ID (HTTP 503). El servicio devolvió un error. Inténtalo más tarde.")
 
         let deep = ErrorTranslator.humanize("Error A\n ● Paso B\n │\n ● Paso C\n ├ x.rs:1\n │\n ● HTTP 502 Bad Gateway\n ╰ b.rs:1")
         XCTAssertEqual(deep, "Error A — Paso B — HTTP 502 Bad Gateway")

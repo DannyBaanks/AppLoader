@@ -25,6 +25,12 @@
 </p>
 
 <p>
+  <a href="https://github.com/DannyBaanks/AppLoader/releases/download/v0.6.6/AppLoader.ipa"><strong>Descargar AppLoader 0.6.6 para iPhone</strong></a>
+  &nbsp;·&nbsp; <a href="#apple-id">¿Error de Apple ID −20970 o −29004?</a>
+  &nbsp;·&nbsp; <a href="#renovar">Renovar y actualizar</a>
+</p>
+
+<p>
   <a href="#que-incluye">Características</a> &nbsp;&middot;&nbsp;
   <a href="#capturas">Capturas</a> &nbsp;&middot;&nbsp;
   <a href="#instalacion-rapida">Instalación</a> &nbsp;&middot;&nbsp;
@@ -34,6 +40,33 @@
 </p>
 
 </div>
+
+---
+
+<a id="apple-id"></a>
+## Error de Apple ID en AppLoader o iLoader al iniciar sesión (-20970 y -29004)
+
+Si ves `GrandSlam error during initial login request`, Apple rechazó la solicitud inicial **antes de comprobar la contraseña**. Aunque el mensaje mencione los datos de la cuenta, en esa etapa el error por sí solo no indica que debas cambiar tu contraseña.
+
+| Mensaje de Apple | Qué revisar |
+| --- | --- |
+| `Auth error -20970: Your account information was entered incorrectly.` | Confirma el correo de tu cuenta Apple y actualiza la app donde aparece el error. |
+| `Auth error -29004: This action could not be completed due to possible environment mismatch.` | Revisa la versión de la app y el servidor Anisette que usa para iniciar sesión. |
+
+**Si falla AppLoader en el iPhone**, instala [AppLoader 0.6.6](https://github.com/DannyBaanks/AppLoader/releases/tag/v0.6.6). Esta versión usa `isideload 1.0.2` para el inicio de sesión y Anisette. También muestra la etapa y el código del error sin volcar el registro de la cuenta. En **Ajustes → Cuenta Apple → Opciones avanzadas**, revisa el servidor que ya tenías elegido. Si confías en el servidor de iLoader, puedes probar **iLoader (ani.iloader.app)**.
+
+**Si falla iLoader en la computadora** antes de instalar la IPA, actualiza primero iLoader. [iLoader 2.4.8](https://github.com/nab138/iloader/releases/tag/v2.4.8) incluye la corrección de `-20970`. Después selecciona el iPhone y pulsa **Importar IPA** para firmar e instalar `AppLoader.ipa`.
+
+Si aparece `HTTP 429`, espera antes de volver a intentarlo. Para [reportar un fallo](https://github.com/DannyBaanks/AppLoader/issues), incluye la app, su versión, la etapa y el código. Evita compartir registros completos, correos, contraseñas y códigos de verificación.
+
+<a id="renovar"></a>
+### ¿Renové y sigue apareciendo la versión anterior?
+
+**Renovar** actualiza la vigencia del perfil de firma. Si tenías la 0.6.2, seguirás viendo 0.6.2 después de renovar. Para cambiar de versión, descarga la nueva IPA sin firmar y fírmala con la misma cuenta y el mismo equipo de desarrollo que usaste al instalarla.
+
+Si la fecha de vencimiento sigue igual, activa el Wi-Fi y tu VPN local (LocalDevVPN o StosVPN). En AppLoader, abre **Ajustes → VPN local → Probar conexión**. Cuando se conecte, vuelve a **Apps → Renovar** y comprueba la fecha.
+
+**Teclado en 0.6.6** · Toca fuera del campo o pulsa **Listo** para ocultarlo sin cambiar de pestaña. También puedes usar **Listo** en el teclado numérico del código de verificación.
 
 ---
 
@@ -130,8 +163,8 @@ cd AppLoader
 # 2. Descargar el runtime LiveContainer en el commit fijado (f7965ef8, AGPL-3.0)
 ./scripts/fetch-livecontainer-upstream.sh
 
-# 3. Compilar el paquete unificado (Native + LiveContainer) -> xtool/AppLoader.ipa
-./scripts/build-ipa.sh
+# 3. Compilar el paquete unificado y regenerar el motor de inicio de sesión
+REBUILD_RUST=1 ILOADER_YT_OAUTH_CREDENTIALS_FILE=/dev/null ./scripts/build-ipa.sh
 
 # 4. Instalar en tu iPhone conectado por USB
 xtool install --usb xtool/AppLoader.ipa
@@ -224,9 +257,9 @@ env -u XDG_CONFIG_HOME swift test
     <li><strong>Importar archivo de emparejamiento (<code>.mobiledevicepairing</code>):</strong>
       abre AppLoader &rarr; pestaña <kbd>Ajustes</kbd> &rarr; <strong>Archivo de emparejamiento</strong> y selecciona tu <code>.mobiledevicepairing</code> desde Archivos (puedes generarlo con <em>JITTERBUGPAIR</em> / <em>SideStore Pairing</em> o <code>idevicepair</code>).</li>
     <li><strong>Activar túnel loopback local:</strong>
-      enciende <strong>LocalDevVPN</strong> (o <em>StosVPN</em> / WireGuard loopback) con Wi-Fi activo y dirección de dispositivo <code>10.7.0.1</code>. En AppLoader pulsa <strong>Probar conexión con lockdownd</strong> para confirmar comunicación.</li>
+      enciende <strong>LocalDevVPN</strong> (o <em>StosVPN</em> / WireGuard loopback) con Wi-Fi activo y dirección de dispositivo <code>10.7.0.1</code>. En AppLoader pulsa <strong>Ajustes → VPN local → Probar conexión</strong> para confirmar comunicación.</li>
     <li><strong>Iniciar sesión con Apple ID:</strong>
-      ve a la pestaña <kbd>Cuenta</kbd> e inicia sesión (Anisette v3 por defecto: <code>https://mac-ani.jkcoxson.com</code>). Opcionalmente guarda tus credenciales en el almacén sellado (<strong>Split-Key AES-256-GCM</strong>) si deseas activar renovaciones automáticas opt-in.</li>
+      ve a <kbd>Ajustes</kbd> → <kbd>Cuenta Apple</kbd> e inicia sesión (Anisette v3 por defecto: <code>https://mac-ani.jkcoxson.com</code>). Opcionalmente guarda tus credenciales en el almacén sellado (<strong>Split-Key AES-256-GCM</strong>) si deseas activar renovaciones automáticas opt-in.</li>
     <li><strong>Fast Refresh (~2 s):</strong>
       en la pestaña <kbd>Apps</kbd>, pulsa <strong>Renovar</strong> en cualquier app nativa para refrescar su <code>.mobileprovision</code> vía <code>com.apple.misagent</code> sin recompilar ni volver a transferir el <code>.ipa</code>.</li>
   </ol>
@@ -409,7 +442,7 @@ env -u XDG_CONFIG_HOME swift test
     <tr>
       <td><code>lockdownd</code> no responde al firmar o renovar</td>
       <td>Túnel loopback inactivo o Wi-Fi apagado</td>
-      <td>Activa <strong>LocalDevVPN</strong> con Wi-Fi encendido (IP <code>10.7.0.1</code>) y repite <em>Probar conexión con lockdownd</em> en Ajustes.</td>
+      <td>Activa <strong>LocalDevVPN</strong> con Wi-Fi encendido (IP <code>10.7.0.1</code>) y repite <em>Ajustes → VPN local → Probar conexión</em>.</td>
     </tr>
     <tr>
       <td><code>LC-04</code> falla con firma inválida en dylib</td>

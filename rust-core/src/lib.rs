@@ -22,7 +22,8 @@ use idevice::{
     provider::TcpProvider,
 };
 use isideload::{
-    anisette::{AnisetteClientInfo, remote_v3::RemoteV3AnisetteProvider},
+    AnisetteStorage,
+    anisette::remote_v3::{ANISETTE_STATE_KEY, RemoteV3AnisetteProvider},
     auth::apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse},
     dev::{
         app_ids::AppIdsApi,
@@ -182,7 +183,7 @@ pub fn adopt_shared_identity(storage: &Path, email: &str) -> Result<Option<Strin
 
 /// Builds anteriores decodificaban mal `iloader_version` y nunca llegaban a `iloader_init`,
 /// así que isideload guardó llave/anisette en el respaldo de `/tmp`. Copia (sin borrar el
-/// origen) lo que falte en el storage real: `anisette_state` y las carpetas `{sha256(email)}`.
+/// origen) lo que falte en el storage real: estados de Anisette y carpetas `{sha256(email)}`.
 /// Nunca sobrescribe; `staging` y `last_sign_error.txt` no se copian.
 pub fn migrate_fallback_storage(from: &Path, to: &Path) -> Result<usize, String> {
     fn copy_tree(src: &Path, dst: &Path, n: &mut usize) -> std::io::Result<()> {
@@ -206,7 +207,7 @@ pub fn migrate_fallback_storage(from: &Path, to: &Path) -> Result<usize, String>
         let e = e.map_err(|e| e.to_string())?;
         let name = e.file_name().to_string_lossy().to_string();
         let is_hash = name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
-        if name == "anisette_state" || is_hash {
+        if name == ANISETTE_STATE_KEY || name == "anisette_state" || is_hash {
             copy_tree(&e.path(), &to.join(&name), &mut n).map_err(|e| e.to_string())?;
         }
     }
@@ -818,7 +819,7 @@ pub extern "C" fn iloader_version() -> *mut c_char {
     }
     into_c_json(Ok(Ver {
         version: env!("CARGO_PKG_VERSION"),
-        engine: "isideload-0.5.2 + idevice-0.1.68",
+        engine: "isideload-1.0.2 (login) + 0.5.2 (firma) + idevice-0.1.68",
     }))
 }
 
@@ -917,7 +918,7 @@ pub extern "C" fn iloader_login(
             format!("https://{raw_anisette}")
         };
 
-        let storage_for_anisette = make_storage()?;
+        let storage_for_anisette = Box::new(AnisetteStorage::new(get_storage_dir()?));
         let storage_for_sideloader = make_storage()?;
         let rt = runtime()?;
 
@@ -953,16 +954,9 @@ pub extern "C" fn iloader_login(
                 .boxed()
             };
 
-            let provider = RemoteV3AnisetteProvider::default()
+            let provider = RemoteV3AnisetteProvider::default_provider()
                 .map_err(|e| format!("Error inicializando Anisette: {e}"))?
-                .set_serial_number("0".to_string())
                 .set_storage(storage_for_anisette)
-                .set_client_info_override(Some(AnisetteClientInfo {
-                    client_info:
-                        "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-                            .to_string(),
-                    user_agent: "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0".to_string(),
-                }))
                 .set_url(&anisette_s);
 
             let mut account = AppleAccount::builder(&email_s)
@@ -2603,14 +2597,18 @@ mod tests {
         fs::create_dir_all(from.join("staging")).unwrap();
         fs::write(from.join(&h).join("key"), b"old").unwrap();
         fs::write(from.join("anisette_state"), b"ani").unwrap();
+        fs::write(from.join(ANISETTE_STATE_KEY), b"current").unwrap();
         fs::write(from.join("last_sign_error.txt"), b"x").unwrap();
         fs::create_dir_all(to.join("shared_identity")).unwrap();
-        assert_eq!(migrate_fallback_storage(&from, &to).unwrap(), 2);
+        assert_eq!(migrate_fallback_storage(&from, &to).unwrap(), 3);
+        assert_eq!(fs::read(to.join(ANISETTE_STATE_KEY)).unwrap(), b"current");
+        fs::write(to.join(ANISETTE_STATE_KEY), b"keep").unwrap();
         assert_eq!(fs::read(to.join(&h).join("key")).unwrap(), b"old");
         assert!(!to.join("staging").exists() && !to.join("last_sign_error.txt").exists());
         fs::write(to.join("anisette_state"), b"new").unwrap();
         assert_eq!(migrate_fallback_storage(&from, &to).unwrap(), 0);
         assert_eq!(fs::read(to.join("anisette_state")).unwrap(), b"new");
+        assert_eq!(fs::read(to.join(ANISETTE_STATE_KEY)).unwrap(), b"keep");
         assert!(from.join(&h).join("key").exists());
         assert_eq!(migrate_fallback_storage(&base.join("nope"), &to).unwrap(), 0);
         fs::remove_dir_all(&base).ok();

@@ -44,6 +44,7 @@ struct iLoaderIOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView()
+                .background { KeyboardDismissalHost() }
                 .environmentObject(vm)
                 .onOpenURL { vm.openGuestShortcut($0) }
                 .onReceive(NotificationCenter.default.publisher(for: AppLoaderSceneDelegate.showLibrary)) { _ in
@@ -98,6 +99,7 @@ struct RootTabView: View {
                     .tag(2)
 
                 SettingsTabView()
+                    .keyboardDoneButton()
                     .tabItem {
                         Label("Ajustes", systemImage: "gearshape.fill")
                     }
@@ -265,6 +267,7 @@ struct TwoFactorSheetView: View {
                 }
             }
             .navigationTitle("Código de verificación")
+            .keyboardDoneButton()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

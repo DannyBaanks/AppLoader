@@ -83,6 +83,15 @@ final class AppleLoginTests: XCTestCase {
         XCTAssertEqual(try Validators.normalizeAnisetteURL("  HTTP://localhost:6969/ani/// "), "http://localhost:6969/ani")
     }
 
+    func testAppleRejectsInitialRequestBeforePassword() throws {
+        let cause = "\n● Auth error -20970: Your account information was entered incorrectly."
+        let message = try failure(wrapper + "\n● GrandSlam error during initial login request" + cause)
+        XCTAssertTrue(message.contains("Apple -20970") && message.contains("antes de comprobar"))
+        XCTAssertFalse(message.contains("incorrectly"))
+        let other = try failure(wrapper + "\n● GrandSlam error during proof login request" + cause)
+        XCTAssertFalse(other.contains("antes de comprobar"))
+    }
+
     func testDeepestCodeAndChallenge() throws {
         let nested = wrapper + "\n● HTTP 502\n├─ HTTP status client error (429 Too Many Requests) for url (https://example.invalid/?id=123456)"
         let message = try failure(nested)

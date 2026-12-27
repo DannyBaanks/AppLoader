@@ -818,7 +818,7 @@ pub extern "C" fn iloader_version() -> *mut c_char {
     }
     into_c_json(Ok(Ver {
         version: env!("CARGO_PKG_VERSION"),
-        engine: "isideload-0.5.2 + idevice-0.1.68",
+        engine: "isideload-0.5.2+client-id + idevice-0.1.68",
     }))
 }
 

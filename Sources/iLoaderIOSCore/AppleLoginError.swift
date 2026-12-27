@@ -43,7 +43,9 @@ extension ErrorTranslator {
         let heading = codes.isEmpty ? stage : "\(stage) (\(codes.joined(separator: ", ")))"
 
         let advice: String
-        if http == "429" || has("429 too many requests") {
+        if apple == "-20970" && has("initial login") {
+            advice = "Apple rechazó la solicitud antes de comprobar la contraseña. Revisa el correo y la versión de AppLoader."
+        } else if http == "429" || has("429 too many requests") {
             advice = "Demasiadas solicitudes. Espera un rato antes de volver a intentarlo."
         } else if apple == "-20101" || has("invalidcredentials", "incorrect password", "apple id or password was incorrect") {
             advice = "Revisa el correo y la contraseña de tu cuenta Apple."

@@ -49,6 +49,7 @@ struct MusicTabView: View {
             }
             .background(ISyTheme.background)
             .navigationTitle("Música")
+            .keyboardDoneButton()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -545,6 +546,7 @@ private struct TrackQuickMetadataEditor: View {
                 }
             }
             .navigationTitle("Editar metadatos")
+            .keyboardDoneButton()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

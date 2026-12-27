@@ -92,6 +92,7 @@ struct RootTabView: View {
                     .tag(2)
 
                 SettingsTabView()
+                    .keyboardDoneButton()
                     .tabItem {
                         Label("Ajustes", systemImage: "gearshape.fill")
                     }
@@ -219,6 +220,7 @@ struct TwoFactorSheetView: View {
                 }
             }
             .navigationTitle("Código de verificación")
+            .keyboardDoneButton()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

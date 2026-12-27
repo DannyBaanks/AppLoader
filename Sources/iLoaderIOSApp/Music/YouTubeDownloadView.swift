@@ -628,6 +628,7 @@ struct YouTubeDownloadView: View {
                 }
             }
             .navigationTitle("OAuth YouTube")
+            .keyboardDoneButton()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancelar") { showManualOAuthSheet = false }

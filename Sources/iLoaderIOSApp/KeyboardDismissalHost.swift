@@ -34,18 +34,6 @@ struct KeyboardDismissalHost: UIViewRepresentable {
                   let window, field.window === window else { return }
             editing = field
             if outsideTap.view == nil { window.addGestureRecognizer(outsideTap) }
-
-            // Keep any accessory already supplied by the text field.
-            guard field.inputAccessoryView == nil else { return }
-            let bar = UIToolbar()
-            bar.items = [
-                UIBarButtonItem(systemItem: .flexibleSpace),
-                UIBarButtonItem(title: "Listo", style: .done, target: self,
-                                action: #selector(dismissKeyboard))
-            ]
-            bar.sizeToFit()
-            field.inputAccessoryView = bar
-            field.reloadInputViews()
         }
 
         @objc private func ended(_ notification: Notification) {
@@ -75,6 +63,23 @@ struct KeyboardDismissalHost: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             true
+        }
+    }
+}
+
+extension View {
+    /// SwiftUI owns the input accessory view. Publish the button in each
+    /// presentation's keyboard toolbar, including sheets with a number pad.
+    func keyboardDoneButton() -> some View {
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Listo") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                    to: nil, from: nil, for: nil)
+                }
+                .accessibilityHint("Oculta el teclado")
+            }
         }
     }
 }

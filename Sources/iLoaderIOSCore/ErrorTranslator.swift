@@ -6,6 +6,10 @@ public enum ErrorTranslator {
     public static func humanize(_ raw: String) -> String {
         let lower = raw.lowercased()
 
+        if lower.contains("error al iniciar sesión en apple id") || lower.contains("failed to log in to apple id") {
+            return appleLogin(raw)
+        }
+
         if lower.contains("no space left on device")
             || lower.contains("code=28")
             || lower.contains("falta de espacio")

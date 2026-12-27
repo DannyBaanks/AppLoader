@@ -5,6 +5,14 @@ public struct ApiEnvelope<T: Decodable>: Decodable {
     public let data: T?
     public let error: String?
 
+    private var failure: CoreError {
+        let message = error ?? "Error desconocido del motor Rust"
+        if T.self == LoginInfo.self {
+            return .backend(ErrorTranslator.appleLogin(message))
+        }
+        return .backend(ErrorTranslator.humanize(message))
+    }
+
     public static func decode(_ json: String) throws -> T {
         guard let raw = json.data(using: .utf8) else {
             throw CoreError.invalidUTF8
@@ -13,7 +21,7 @@ public struct ApiEnvelope<T: Decodable>: Decodable {
         if env.ok, let data = env.data {
             return data
         }
-        throw CoreError.backend(ErrorTranslator.humanize(env.error ?? "Error desconocido del motor Rust"))
+        throw env.failure
     }
 
     public static func decodeOptional(_ json: String) throws -> T? {
@@ -24,7 +32,7 @@ public struct ApiEnvelope<T: Decodable>: Decodable {
         if env.ok {
             return env.data
         }
-        throw CoreError.backend(ErrorTranslator.humanize(env.error ?? "Error desconocido del motor Rust"))
+        throw env.failure
     }
 }
 

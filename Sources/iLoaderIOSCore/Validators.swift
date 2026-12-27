@@ -14,13 +14,21 @@ public enum Validators {
         if trimmed.isEmpty {
             return "https://mac-ani.jkcoxson.com"
         }
-        let withScheme = (trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"))
-            ? trimmed
-            : "https://\(trimmed)"
-        guard let url = URL(string: withScheme), let host = url.host, !host.isEmpty else {
-            throw CoreError.validation("URL de servidor Anisette inválida: \(trimmed)")
+        // RemoteV3 añade /v3/... a la URL base, sin quitar las barras finales.
+        let base = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let url = URLComponents(string: base),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else {
+            throw CoreError.validation("Usa la URL base del servidor Anisette, sin credenciales ni parámetros.")
         }
-        return withScheme
+        var normalized = url
+        normalized.scheme = scheme
+        while normalized.percentEncodedPath.hasSuffix("/") { normalized.percentEncodedPath.removeLast() }
+        guard let result = normalized.string else {
+            throw CoreError.validation("Revisa la URL del servidor Anisette.")
+        }
+        return result
     }
 
     public static func validateHostIP(_ raw: String) throws -> String {

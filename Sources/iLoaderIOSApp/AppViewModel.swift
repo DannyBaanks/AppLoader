@@ -651,7 +651,6 @@ final class AppViewModel: ObservableObject {
             return
         }
 
-        settings.savedEmail = email
         settings.anisetteUrl = anisette
         persistState()
 
@@ -691,6 +690,8 @@ final class AppViewModel: ObservableObject {
                 switch result {
                 case .success(let info):
                     self.loginInfo = info
+                    self.settings.savedEmail = info.email
+                    self.persistState()
                     if saveToKeychain {
                         _ = KeychainStore.save(email: email, password: password)
                         self.hasKeychainCredentials = KeychainStore.hasCredentials()
@@ -698,7 +699,7 @@ final class AppViewModel: ObservableObject {
                     self.statusMessage = "Sesión iniciada como \(info.email)"
                     self.refreshDeveloperAssets()
                 case .failure(let err):
-                    self.errorMessage = ErrorTranslator.humanize(err.localizedDescription)
+                    self.errorMessage = err.localizedDescription
                 }
             }
         }
@@ -1009,7 +1010,12 @@ final class AppViewModel: ObservableObject {
         guard let creds = KeychainStore.load() else {
             return "Falta autenticación de Apple ID. Inicia sesión en Cuenta y guarda tus credenciales en Keychain."
         }
-        let anisette = (try? Validators.normalizeAnisetteURL(settings.anisetteUrl)) ?? "https://mac-ani.jkcoxson.com"
+        let anisette: String
+        do {
+            anisette = try Validators.normalizeAnisetteURL(settings.anisetteUrl)
+        } catch {
+            return error.localizedDescription
+        }
         // NUNCA revocar certificados automáticamente durante renovaciones (`autoRevokeMaxCerts: false`)
         let loginRes: Result<LoginInfo, Error> = await Task.detached { [weak self] in
             Result {
@@ -1042,7 +1048,7 @@ final class AppViewModel: ObservableObject {
             self.loginInfo = info
             return nil
         case .failure(let err):
-            return ErrorTranslator.humanize(err.localizedDescription)
+            return err.localizedDescription
         }
     }
 

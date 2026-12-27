@@ -154,7 +154,14 @@ default-features = false
 version = "0.5.1"
 
 [dependencies.rootcause]
-version = "0.12.0"
+version = "0.13.0"
+
+# Use the same account and Anisette stack as iLoader Music. Signing stays local.
+[dependencies.isideload_login]
+package = "isideload"
+version = "=1.0.2"
+default-features = false
+features = ["fs-storage", "tokio-mt", "install"]
 
 [dependencies.rsa]
 version = "0.9.10"

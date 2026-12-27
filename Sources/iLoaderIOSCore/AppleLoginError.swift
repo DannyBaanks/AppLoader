@@ -43,7 +43,9 @@ extension ErrorTranslator {
         let heading = codes.isEmpty ? stage : "\(stage) (\(codes.joined(separator: ", ")))"
 
         let advice: String
-        if apple == "-20970" && has("initial login") {
+        if apple == "-29004" && has("initial login") {
+            advice = "Apple rechazó el entorno antes de comprobar la contraseña. Revisa la versión de AppLoader y la configuración de Anisette."
+        } else if apple == "-20970" && has("initial login") {
             advice = "Apple rechazó la solicitud antes de comprobar la contraseña. Revisa el correo y la versión de AppLoader."
         } else if http == "429" || has("429 too many requests") {
             advice = "Demasiadas solicitudes. Espera un rato antes de volver a intentarlo."

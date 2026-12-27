@@ -4,12 +4,9 @@ use rootcause::{
     prelude::*,
 };
 
-// Local client metadata for GrandSlam. Keep in sync with the app manifest.
-const CLIENT_APP_NAME: &str = "AppLoader";
-const CLIENT_BUNDLE_ID: &str = "dev.isyco.iloaderios";
-
-pub mod anisette;
-pub mod auth;
+// Use upstream account and Anisette types together. The local developer
+// session consumes these public types without changing the signing API.
+pub use isideload_login::{anisette, auth, util::fs_storage::FsStorage as AnisetteStorage};
 pub mod dev;
 pub mod sideload;
 pub mod util;

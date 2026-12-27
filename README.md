@@ -66,6 +66,18 @@ Si aparece `HTTP 429`, espera antes de volver a intentarlo. Para [reportar un fa
 
 Si la fecha de vencimiento sigue igual, activa el Wi-Fi y tu VPN local (LocalDevVPN o StosVPN). En AppLoader, abre **Ajustes → VPN local → Probar conexión**. Cuando se conecte, vuelve a **Apps → Renovar** y comprueba la fecha.
 
+### Actualizar AppLoader desde una IPA con Linux y el iPhone
+
+Si ya tienes AppLoader y funciona la firma en el iPhone, puedes actualizarlo desde la propia app. Probamos estos pasos al pasar de la compilación 9 a la 11 de la versión 0.6.6.
+
+1. Descarga [AppLoader.ipa](https://github.com/DannyBaanks/AppLoader/releases/download/v0.6.6/AppLoader.ipa) y conecta el iPhone desbloqueado por USB.
+2. En el gestor de archivos de Linux, abre el área de documentos del iPhone y copia la IPA a la carpeta **AppLoader**. Puedes nombrarla `AppLoader-0.6.6-11.ipa` para distinguirla de descargas anteriores.
+3. Con la VPN local activa, abre **Apps** en AppLoader y toca la fila **AppLoader**. Pulsa **Actualizar AppLoader con un .ipa**.
+4. En el selector de Archivos, abre **En mi iPhone → AppLoader** y elige la IPA. Para este release, comprueba que el aviso indique **0.6.6 (11)** y que el SHA-256 empiece por `5ce28224092a`.
+5. Pulsa **Instalar actualización**. iOS cerrará la app. Vuelve a abrirla y busca **AppLoader 0.6.6 (11) actualizado y verificado**. AppLoader guarda la IPA verificada para futuras renovaciones.
+
+Si tu versión todavía no ofrece esta opción o el inicio de sesión falla antes de firmar, usa **Importar IPA** en iLoader desde la computadora.
+
 **Teclado en 0.6.6** · Toca fuera del campo o pulsa **Listo** para ocultarlo sin cambiar de pestaña. También puedes usar **Listo** en el teclado numérico del código de verificación.
 
 ---

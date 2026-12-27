@@ -41,6 +41,7 @@ struct iLoaderIOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView()
+                .background { KeyboardDismissalHost() }
                 .environmentObject(vm)
                 .onOpenURL { vm.openGuestShortcut($0) }
                 .onReceive(NotificationCenter.default.publisher(for: AppLoaderSceneDelegate.showLibrary)) { _ in

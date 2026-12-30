@@ -23,6 +23,10 @@ export AR_aarch64_apple_ios="$AR_BIN"
 export CFLAGS_aarch64_apple_ios="--target=arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET} -isysroot ${SDKROOT}"
 export CXXFLAGS_aarch64_apple_ios="--target=arm64-apple-ios${IPHONEOS_DEPLOYMENT_TARGET} -isysroot ${SDKROOT}"
 
+# La IPA se publica: sin la carpeta personal de quien compila en los mensajes de panic.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${HOME}=/build"
+export CFLAGS_aarch64_apple_ios="$CFLAGS_aarch64_apple_ios -ffile-prefix-map=${HOME}=/build"
+
 cd "$ROOT_DIR/rust-core"
 echo "==> Building libiloader_ios_core.a for aarch64-apple-ios (release)..."
 cargo build --release --target aarch64-apple-ios

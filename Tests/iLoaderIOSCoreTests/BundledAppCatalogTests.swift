@@ -37,7 +37,7 @@ final class BundledAppCatalogTests: XCTestCase {
     }
 
     func testMatchesSuffixedConventionsWithTeamId() {
-        let team = "P6WK54T96J"
+        let team = "ABCDE12345"
         let bid = BundledAppCatalog.wda.sourceBundleId
         // isideload: {bid}.{team} — la convención del daemon (iphone-control).
         XCTAssertTrue(BundledAppCatalog.matches(
@@ -61,7 +61,7 @@ final class BundledAppCatalogTests: XCTestCase {
             def: BundledAppCatalog.wda
         ))
         XCTAssertFalse(BundledAppCatalog.matches(
-            record: record(bundleId: "\(bid).P6WK54T96J"),
+            record: record(bundleId: "\(bid).ABCDE12345"),
             def: BundledAppCatalog.wda
         ), "Sin teamId el sufijo {bid}.{team} no debe coincidir: un prefijo suyo no es el bid.")
     }
@@ -70,12 +70,12 @@ final class BundledAppCatalogTests: XCTestCase {
         XCTAssertFalse(BundledAppCatalog.matches(
             record: record(bundleId: "com.otra.app"),
             def: BundledAppCatalog.wda,
-            teamId: "P6WK54T96J"
+            teamId: "ABCDE12345"
         ))
         XCTAssertFalse(BundledAppCatalog.matches(
             record: record(bundleId: "com.facebook.WebDriverAgentRunner.xctrunner.otra.cosa"),
             def: BundledAppCatalog.wda,
-            teamId: "P6WK54T96J"
+            teamId: "ABCDE12345"
         ))
     }
 

@@ -20,7 +20,7 @@ iphone-control (daemon de la PC) para controlar el iPhone vía `iphone_*` MCP.
 
 **Por qué va sin firmar:** AppLoader la firma on-device con el certificado activo
 del team (`isideload` registra `{bundle}.{team}` =
-`com.facebook.WebDriverAgentRunner.xctrunner.P6WK54T96J`). Nunca se instala tal cual.
+`com.facebook.WebDriverAgentRunner.xctrunner.ABCDE12345`). Nunca se instala tal cual.
 
 **Convención de identidad:** `{bundle}.{team}` — la MISMA que usa el daemon. Cualquier
 de las dos vías (PC o AppLoader) instala/reinstala sobre la misma app, conservando datos

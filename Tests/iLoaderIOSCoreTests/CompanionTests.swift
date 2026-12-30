@@ -23,14 +23,14 @@ final class CompanionTests: XCTestCase {
     }
 
     func testCopyHasItsOwnIdentity() {
-        let info = Companion.info(from: ["CFBundleIdentifier": "dev.isyco.iloaderios.P6WK54T96J", "CFBundleExecutable": "iLoaderIOS",
+        let info = Companion.info(from: ["CFBundleIdentifier": "dev.isyco.iloaderios.ABCDE12345", "CFBundleExecutable": "iLoaderIOS",
                                          "UIFileSharingEnabled": true, "BGTaskSchedulerPermittedIdentifiers": ["x"]])
         XCTAssertEqual(info["CFBundleIdentifier"] as? String, Companion.bundleID)
         XCTAssertEqual(info["CFBundleExecutable"] as? String, "iLoaderIOS")
         XCTAssertNil(info["UIFileSharingEnabled"])
         XCTAssertNil(info["BGTaskSchedulerPermittedIdentifiers"])
-        XCTAssertTrue(Companion.isCompanion(bundleId: "dev.isyco.apploader2.P6WK54T96J"))
-        XCTAssertFalse(Companion.isCompanion(bundleId: "dev.isyco.iloaderios.P6WK54T96J"))
-        XCTAssertFalse(AppCatalog.appLoader.matches(installedBundleId: "dev.isyco.apploader2.P6WK54T96J"))
+        XCTAssertTrue(Companion.isCompanion(bundleId: "dev.isyco.apploader2.ABCDE12345"))
+        XCTAssertFalse(Companion.isCompanion(bundleId: "dev.isyco.iloaderios.ABCDE12345"))
+        XCTAssertFalse(AppCatalog.appLoader.matches(installedBundleId: "dev.isyco.apploader2.ABCDE12345"))
     }
 }

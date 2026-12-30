@@ -2569,7 +2569,7 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
 
         let main_id = "com.facebook.WebDriverAgentRunner.xctrunner";
-        let team_id = format!("{main_id}.P6WK54T96J");
+        let team_id = format!("{main_id}.ABCDE12345");
 
         let mut orig = Application::new(src.clone()).unwrap();
         let err = orig.update_bundle_id(main_id, &team_id).unwrap_err();

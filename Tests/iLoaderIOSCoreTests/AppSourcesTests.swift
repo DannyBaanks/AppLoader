@@ -87,10 +87,10 @@ final class AppSourcesTests: XCTestCase {
         {"apps":[{"name":"UTM","bundleIdentifier":"com.utmapp.UTM","version":"1","downloadURL":"https://example.com/a.ipa"}]}
         """
         let app = try XCTUnwrap(SourceListing.parse(Data(json.utf8), iOSVersion: "18.0").apps.first)
-        for id in ["com.utmapp.UTM", "com.utmapp.UTM.P6WK54T96J", "XTL-P6WK54T96J.com.utmapp.UTM"] {
+        for id in ["com.utmapp.UTM", "com.utmapp.UTM.ABCDE12345", "XTL-ABCDE12345.com.utmapp.UTM"] {
             XCTAssertTrue(app.matches(installedBundleId: id), id)
         }
-        for id in ["com.utmapp.UTM.SE", "com.utmapp.UTM.SE.P6WK54T96J", "com.utmapp.UTM-SE", "otra.com.utmapp.UTM"] {
+        for id in ["com.utmapp.UTM.SE", "com.utmapp.UTM.SE.ABCDE12345", "com.utmapp.UTM-SE", "otra.com.utmapp.UTM"] {
             XCTAssertFalse(app.matches(installedBundleId: id), id)
         }
     }

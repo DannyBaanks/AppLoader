@@ -848,6 +848,18 @@ pub extern "C" fn iloader_inspect_ipa(ipa_path: *const c_char) -> *mut c_char {
     into_c_json(res)
 }
 
+/// Empaqueta una carpeta `.app` sin firmar como `.ipa`.
+#[unsafe(no_mangle)]
+pub extern "C" fn iloader_zip_app(app_dir: *const c_char, out_ipa: *const c_char) -> *mut c_char {
+    let res = (|| -> Result<bool, String> {
+        let app = cstr_to_string(app_dir, "app_dir")?;
+        let out = cstr_to_string(out_ipa, "out_ipa")?;
+        zip_app_bundle_to_ipa(Path::new(&app), Path::new(&out))?;
+        Ok(true)
+    })();
+    into_c_json(res)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn iloader_inspect_pairing(pairing_path: *const c_char) -> *mut c_char {
     let res = (|| -> Result<PairingSummary, String> {

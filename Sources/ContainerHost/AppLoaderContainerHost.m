@@ -326,6 +326,8 @@ void al_run_liveprocess_security_audit(
 @property(nonatomic, copy) NSString *guestBundlePath;
 @property(nonatomic, copy) NSString *guestDataPath;
 @property(nonatomic, assign) BOOL jitlessEnabled;
+/// Permisos prestados por AppLoader cuando quien abre la app es AppLoader 2.
+@property(nonatomic, copy) NSArray<NSData *> *lentBookmarks;
 @property(nonatomic, assign) al_scene_event_callback_t eventCallback;
 @property(nonatomic, assign) void *eventCtx;
 
@@ -445,10 +447,12 @@ void al_run_liveprocess_security_audit(
     NSData *dataBM = [dataURL bookmarkDataWithOptions:(1 << 11) includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
     if (bundleBM) [bookmarks addObject:bundleBM];
     if (dataBM) [bookmarks addObject:dataBM];
+    if (self.lentBookmarks) [bookmarks setArray:self.lentBookmarks];
+    NSString *hostScheme = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
 
     NSExtensionItem *item = [NSExtensionItem new];
     item.userInfo = @{
-        @"hostUrlScheme": @"apploader",
+        @"hostUrlScheme": hostScheme ?: @"apploader",
         @"selected": self.guestFolderName,
         @"selectedContainer": self.dataUUID,
         @"lcHomePath": self.lcHomePath,
@@ -680,6 +684,14 @@ void *al_create_guest_scene_controller(
                             ctx:ctx];
         return (__bridge_retained void *)vc;
     }
+}
+
+void al_set_guest_bookmarks(void *controller_ptr, const void *plist, size_t length) {
+    if (!controller_ptr || !plist) return;
+    AppLoaderGuestSceneViewController *vc = (__bridge AppLoaderGuestSceneViewController *)controller_ptr;
+    NSData *data = [NSData dataWithBytes:plist length:length];
+    NSArray *list = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
+    if ([list isKindOfClass:NSArray.class]) vc.lentBookmarks = list;
 }
 
 void al_terminate_guest_scene_controller(void *controller_ptr) {

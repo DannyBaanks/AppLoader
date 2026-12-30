@@ -82,6 +82,14 @@ struct SettingsTabView: View {
                         LabeledContent("Apps incluidas", value: "\(vm.bundledApps.count)")
                     }
 
+                    if vm.isContainerRuntimeCompiled {
+                        NavigationLink {
+                            CompanionSettingsView()
+                        } label: {
+                            LabeledContent(Companion.name, value: vm.companionStatus)
+                        }
+                    }
+
                     NavigationLink {
                         AdvancedSettingsView()
                     } label: {

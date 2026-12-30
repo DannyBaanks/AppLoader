@@ -222,6 +222,7 @@ enum ContainerHostBridge {
         guestBundlePath: String,
         guestDataPath: String,
         jitlessEnabled: Bool,
+        lentBookmarks: [Data]? = nil,
         onEvent: @escaping (GuestSceneEvent) -> Void
     ) -> (controller: UIViewController, handle: GuestSceneHandle)? {
         #if APPLOADER_LIVECONTAINER
@@ -248,6 +249,10 @@ enum ContainerHostBridge {
             }
         }
         guard let rawPtr else { return nil }
+        if let lentBookmarks,
+           let plist = try? PropertyListSerialization.data(fromPropertyList: lentBookmarks, format: .binary, options: 0) {
+            plist.withUnsafeBytes { al_set_guest_bookmarks(rawPtr, $0.baseAddress, $0.count) }
+        }
         let vc = Unmanaged<UIViewController>.fromOpaque(rawPtr).takeRetainedValue()
         let handle = GuestSceneHandle(controller: vc, callbackBox: box)
         return (vc, handle)

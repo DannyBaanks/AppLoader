@@ -61,6 +61,11 @@ En la pestaña **Apps**:
 - **Varias abiertas a la vez:** en el botón flotante, **Volver a AppLoader** deja la app viva y su fila dice **Abierta**; al volver a abrirla, desde la lista o desde su icono de Inicio, aparece el mismo proceso sin pantalla de carga. **Cerrar** la termina. Quedan vivas hasta 3: al abrir otra se cierra la que llevas más tiempo sin usar. iOS también puede cerrar una oculta si le falta memoria.
 - **Saltar entre apps:** el botón flotante también muestra **Ir a…** con las otras apps abiertas. Arrástralo para moverlo: se pega al borde más cercano y recuerda su lugar.
 - **Icono propio en Inicio:** en los detalles de la app, **Agregar a Inicio**. Ese icono abre siempre su app y el icono de AppLoader abre siempre tu biblioteca; al volver a AppLoader, la app sigue viva detrás. En el selector de apps comparten una sola tarjeta, la de AppLoader, y al tocarla sale la biblioteca. Si solo bloqueas el iPhone, al desbloquear sigues en la app.
+- **AppLoader 2 (ventana aparte):** en **Ajustes → AppLoader 2 → Crear**, AppLoader hace y firma una copia de sí misma, sin descargar nada. Desde entonces las apps que abras con su icono de Inicio salen en esa copia, con su propia tarjeta en el selector, y AppLoader queda libre.
+  - Ocupa uno de los 3 lugares de una cuenta gratuita y se renueva como las demás. Si actualizas AppLoader, vuelve a Ajustes y toca **Actualizar AppLoader 2**.
+  - Los datos no se mueven: AppLoader le presta la carpeta de cada app. Tras reiniciar el iPhone el permiso caduca y la primera apertura pasa un momento por AppLoader.
+  - Una app nunca queda abierta en las dos a la vez. Para firmarla, actualizarla, respaldarla o eliminarla mientras está abierta ahí, quita antes AppLoader 2 del selector.
+  - Los iconos creados antes siguen sirviendo; agrégalos otra vez para que abran directo. Si borras AppLoader 2, los iconos nuevos dejan de abrir y hay que volver a agregarlos.
 - **Se cierran solas** antes de volver a firmarlas, actualizarlas, respaldarlas o eliminarlas, para no dañar sus datos.
 
 ## 5. Apps incluidas (p. ej. WebDriverAgent)

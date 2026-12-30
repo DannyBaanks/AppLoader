@@ -23,15 +23,16 @@ final class GuestHost {
 
     func isClosing(_ guest: UUID) -> Bool { closing[guest].map(Self.isAlive) ?? false }
 
-    func prepare(_ guest: UUID, record: ContainerAppRecord, lcHomePath: String, bundlePath: String,
-                 dataPath: String, onEvent: @escaping (GuestSceneEvent) -> Void) {
+    func prepare(_ guest: UUID, folder: String, lcHomePath: String, bundlePath: String,
+                 dataPath: String, lentBookmarks: [Data]? = nil, onEvent: @escaping (GuestSceneEvent) -> Void) {
         guard let created = ContainerHostBridge.createGuestSceneController(
-            guestFolderName: record.bundleFolderName,
-            dataUUID: record.dataUUID,
+            guestFolderName: folder,
+            dataUUID: guest.uuidString,
             lcHomePath: lcHomePath,
             guestBundlePath: bundlePath,
             guestDataPath: dataPath,
             jitlessEnabled: true,
+            lentBookmarks: lentBookmarks,
             onEvent: onEvent
         ) else { return }
         live[guest] = Live(controller: created.controller, handle: created.handle)

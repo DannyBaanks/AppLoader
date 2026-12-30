@@ -1042,7 +1042,7 @@ final class AppViewModel: ObservableObject {
         return allSucceeded
     }
 
-    private enum OperationOutcome {
+    enum OperationOutcome {
         case success(String)
         case failure(String)
     }
@@ -1126,7 +1126,7 @@ final class AppViewModel: ObservableObject {
         rescheduleAlertsAndBackground()
     }
 
-    private func performSerializedInstallOrRenewal(
+    func performSerializedInstallOrRenewal(
         ipaPath: String,
         bundleIdHint: String?,
         appNameHint: String?,

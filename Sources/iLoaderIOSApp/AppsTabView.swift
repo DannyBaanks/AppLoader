@@ -231,6 +231,7 @@ struct AppsTabView: View {
                     isBusy: vm.isBusy,
                     canLaunch: vm.liveProcessBundleId != nil,
                     pid: vm.guestPID(for: app),
+                    opensInCompanion: vm.isCompanionInstalled,
                     onCloseGuest: { vm.closeGuest(app) },
                     onLaunch: {
                         selectedContainerForDetails = nil
@@ -817,6 +818,7 @@ private struct ContainerAppDetailSheet: View {
     let isBusy: Bool
     let canLaunch: Bool
     let pid: Int?
+    let opensInCompanion: Bool
     let onCloseGuest: () -> Void
     let onLaunch: () -> Void
     let onResign: () -> Void
@@ -839,7 +841,9 @@ private struct ContainerAppDetailSheet: View {
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("Inicio-" + id.uuidString + ".mobileconfig")
             let png = GuestIcon.homeScreenPNG(for: app, in: bundleURL)
-            let profile = try GuestShortcut.profile(id: id, name: app.appName, icon: png)
+            let profile = try GuestShortcut.profile(
+                id: id, name: app.appName, icon: png,
+                link: opensInCompanion ? Companion.url(for: id) : nil)
             try profile.write(to: file, options: .atomic)
             profileURL = file
             profileData = profile
@@ -917,7 +921,9 @@ private struct ContainerAppDetailSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Agregar a Inicio te guía paso a paso. El icono abre esta app directo y sin el botón flotante.")
+                    Text(opensInCompanion
+                         ? "Agregar a Inicio te guía paso a paso. El icono abre esta app en AppLoader 2, en una ventana aparte."
+                         : "Agregar a Inicio te guía paso a paso. El icono abre esta app directo. Para que tenga una ventana aparte, crea antes AppLoader 2 en Ajustes.")
                 }
 
                 Section {

@@ -1,0 +1,35 @@
+import XCTest
+@testable import iLoaderIOSCore
+
+final class CompanionTests: XCTestCase {
+    private let grant = GuestGrant(id: UUID(), name: "Música & <más>", folder: "a.app", home: "/var/x y",
+                                   bookmarks: [Data((0...255).map { UInt8($0) }), Data([0xfb, 0xff])], icon: nil)
+
+    func testGrantSurvivesTheLink() throws {
+        let parsed = try XCTUnwrap(Companion.parse(Companion.url(for: grant.id, grant: grant)))
+        XCTAssertEqual(parsed.id, grant.id)
+        XCTAssertEqual(parsed.grant, grant)
+        XCTAssertNil(try XCTUnwrap(Companion.parse(Companion.url(for: grant.id))).grant)
+    }
+
+    func testForeignLinksAreRejected() throws {
+        let other = try Companion.url(for: grant.id, grant: grant).absoluteString
+            .replacingOccurrences(of: grant.id.uuidString, with: UUID().uuidString)
+        for bad in [other, "apploader://open/\(grant.id)", "apploader2://close/\(grant.id)", "apploader2://open/x",
+                    "apploader2://open/\(grant.id)?grant=basura"] {
+            XCTAssertNil(Companion.parse(try XCTUnwrap(URL(string: bad))), bad)
+        }
+    }
+
+    func testCopyHasItsOwnIdentity() {
+        let info = Companion.info(from: ["CFBundleIdentifier": "dev.isyco.iloaderios.P6WK54T96J", "CFBundleExecutable": "iLoaderIOS",
+                                         "UIFileSharingEnabled": true, "BGTaskSchedulerPermittedIdentifiers": ["x"]])
+        XCTAssertEqual(info["CFBundleIdentifier"] as? String, Companion.bundleID)
+        XCTAssertEqual(info["CFBundleExecutable"] as? String, "iLoaderIOS")
+        XCTAssertNil(info["UIFileSharingEnabled"])
+        XCTAssertNil(info["BGTaskSchedulerPermittedIdentifiers"])
+        XCTAssertTrue(Companion.isCompanion(bundleId: "dev.isyco.apploader2.P6WK54T96J"))
+        XCTAssertFalse(Companion.isCompanion(bundleId: "dev.isyco.iloaderios.P6WK54T96J"))
+        XCTAssertFalse(AppCatalog.appLoader.matches(installedBundleId: "dev.isyco.apploader2.P6WK54T96J"))
+    }
+}

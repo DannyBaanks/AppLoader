@@ -123,6 +123,7 @@ extension AppViewModel {
             return
         }
 
+        if let existing, !isFreeFromCompanion(existing) { return }
         let hostBundleId = Bundle.main.bundleIdentifier ?? "dev.isyco.iloaderios"
         let folderName = existing?.bundleFolderName ?? ContainerSlotAllocator.bundleFolderName(bundleId: meta.bundleId)
         let dataUUID = existing?.dataUUID ?? UUID().uuidString
@@ -423,7 +424,8 @@ extension AppViewModel {
             errorMessage = "Esa app ya no está en AppLoader. Quita su icono de tu pantalla de inicio, o instálala otra vez y agrega el icono nuevo."
             return
         }
-        if let active = activeGuestSession, active.record.dataUUID == record.dataUUID, active.error == nil,
+        let toCompanion = isCompanionInstalled
+        if !toCompanion, let active = activeGuestSession, active.record.dataUUID == record.dataUUID, active.error == nil,
            guestProcesses[active.guest].map({ $0.pid.map(GuestHost.isAlive) ?? true }) == true {
             activeGuestSession?.showsHostMenu = false
             return
@@ -439,6 +441,10 @@ extension AppViewModel {
         }
         guard !record.needsResign(activeCertSerial: lastKnownCertSerial) else {
             errorMessage = "Hay que volver a firmar \(record.appName). Toca Firmar en la lista y después abre su icono."
+            return
+        }
+        if toCompanion {
+            lendToCompanion(record)
             return
         }
         // Si había otra app contenida, queda abierta detrás.
@@ -490,8 +496,9 @@ extension AppViewModel {
     private func handleGuestEvent(_ event: GuestSceneEvent, guest: UUID, launch: UUID, folder: String) {
         switch event {
         case .started(let pid, _):
-            guard guestProcesses.didStart(guest, launch: launch, pid: pid),
-                  let idx = containerApps.firstIndex(where: { $0.bundleFolderName == folder }),
+            guard guestProcesses.didStart(guest, launch: launch, pid: pid) else { return }
+            GuestBeacon.publish(guest, pid: pid, in: .appLoader)
+            guard let idx = containerApps.firstIndex(where: { $0.bundleFolderName == folder }),
                   case .error = containerApps[idx].status else { return }
             containerApps[idx].status = .ready
             containerApps[idx].lastError = nil
@@ -535,6 +542,10 @@ extension AppViewModel {
             self.errorMessage = "La carpeta de datos de \(record.appName) no es válida. Vuelve a agregarla."
             return
         }
+        if GuestBeacon.isOpen(guest, in: .companion), let link = try? Companion.url(for: guest) {
+            UIApplication.shared.open(link)
+            return
+        }
         if guestHost.isClosing(guest) {
             // Dos procesos sobre los mismos datos los dañarían: primero sale el anterior.
             Task {
@@ -556,7 +567,7 @@ extension AppViewModel {
             // Resto de un proceso que murió sin avisar.
             guestHost.close(guest, pid: nil)
             guestHost.prepare(
-                guest, record: record, lcHomePath: lcHomeDir.path,
+                guest, folder: record.bundleFolderName, lcHomePath: lcHomeDir.path,
                 bundlePath: bundleURL.path, dataPath: dataURL.path
             ) { [weak self] event in
                 MainActor.assumeIsolated {
@@ -571,6 +582,7 @@ extension AppViewModel {
     }
 
     func resignContainerApp(_ record: ContainerAppRecord) {
+        guard isFreeFromCompanion(record) else { return }
         let bundleURL = containerBundleURL(for: record)
         guard FileManager.default.fileExists(atPath: bundleURL.path) else {
             self.errorMessage = "El bundle de \(record.appName) no existe en disco."
@@ -643,6 +655,7 @@ extension AppViewModel {
     }
 
     func exportContainerDataBackup(_ record: ContainerAppRecord) {
+        guard isFreeFromCompanion(record) else { return }
         let dataURL = containerDataURL(for: record)
         guard FileManager.default.fileExists(atPath: dataURL.path) else {
             self.errorMessage = "Esta app contenida todavía no tiene directorio de datos para respaldar."
@@ -692,6 +705,7 @@ extension AppViewModel {
     }
 
     func deleteContainerApp(_ record: ContainerAppRecord, deleteData: Bool) {
+        guard isFreeFromCompanion(record) else { return }
         isBusy = true
         progressStage = "Eliminando \(record.appName)…"
         Task {

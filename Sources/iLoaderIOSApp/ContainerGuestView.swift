@@ -196,7 +196,7 @@ private struct HostMenuButton: UIViewRepresentable {
     func updateUIView(_ button: UIButton, context: Context) { context.coordinator.parent = self }
 }
 
-private struct GuestSceneRepresentable: UIViewControllerRepresentable {
+struct GuestSceneRepresentable: UIViewControllerRepresentable {
     let controller: UIViewController
 
     func makeUIViewController(context: Context) -> GuestStageController {

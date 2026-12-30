@@ -12,12 +12,12 @@ public enum GuestShortcut {
         return id
     }
 
-    public static func profile(id: UUID, name: String, icon: Data) throws -> Data {
+    public static func profile(id: UUID, name: String, icon: Data, link: URL? = nil) throws -> Data {
         let identifier = "dev.isyco.apploader.shortcut." + id.uuidString
         let clip: [String: Any] = [
             "PayloadType": "com.apple.webClip.managed", "PayloadVersion": 1,
             "PayloadIdentifier": identifier + ".clip", "PayloadUUID": UUID().uuidString,
-            "PayloadDisplayName": name, "Label": name, "URL": url(for: id).absoluteString,
+            "PayloadDisplayName": name, "Label": name, "URL": (link ?? url(for: id)).absoluteString,
             "FullScreen": true, "IsRemovable": true, "Icon": icon, "Precomposed": true
         ]
         let root: [String: Any] = [

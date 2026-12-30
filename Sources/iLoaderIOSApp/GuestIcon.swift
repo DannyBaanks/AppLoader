@@ -27,6 +27,19 @@ enum GuestIcon {
         return art.first { CatalogApp.matches(installed: bundleId, original: $0.0) }.flatMap { UIImage(named: $0.1) }
     }
 
+    /// Viaja dentro de un enlace, así que va pequeño.
+    static func splashIcon(for app: ContainerAppRecord, in bundleURL: URL) -> Data? {
+        guard let icon = bundled(for: app, in: bundleURL) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let box = CGRect(x: 0, y: 0, width: 128, height: 128)
+        return UIGraphicsImageRenderer(size: box.size, format: format).jpegData(withCompressionQuality: 0.85) { _ in
+            UIColor.white.setFill()
+            UIRectFill(box)
+            icon.draw(in: box)
+        }
+    }
+
     /// PNG cuadrado y opaco de 180 px, como los iconos de Inicio del iPhone.
     static func homeScreenPNG(for app: ContainerAppRecord, in bundleURL: URL) -> Data {
         let side: CGFloat = 180

@@ -35,7 +35,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-@main
 struct iLoaderIOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var vm = AppViewModel()

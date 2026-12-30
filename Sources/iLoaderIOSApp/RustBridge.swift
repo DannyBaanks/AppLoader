@@ -77,6 +77,13 @@ enum RustBridge {
         return try ApiEnvelope<[String]>.decode(json)
     }
 
+    static func zipApp(_ app: URL, to ipa: URL) throws {
+        let json = app.path.withCString { from in
+            ipa.path.withCString { takeString(iloader_zip_app(from, $0)) }
+        }
+        _ = try ApiEnvelope<Bool>.decode(json)
+    }
+
     static func inspectPairing(path: String) throws -> PairingSummary {
         let json = path.withCString { takeString(iloader_inspect_pairing($0)) }
         return try ApiEnvelope<PairingSummary>.decode(json)

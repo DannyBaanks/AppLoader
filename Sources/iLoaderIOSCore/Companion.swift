@@ -62,16 +62,18 @@ public struct GuestGrant: Codable, Equatable, Sendable {
     public let name: String
     public let folder: String
     public let home: String
-    /// Marcadores con permiso de acceso: el paquete de la app y sus datos.
-    public let bookmarks: [Data]
+    /// Carpetas prestadas: el paquete de la app y sus datos. `permits` lleva el permiso de cada una.
+    public let paths: [String]
+    public let permits: [String]
     public let icon: Data?
 
-    public init(id: UUID, name: String, folder: String, home: String, bookmarks: [Data], icon: Data?) {
+    public init(id: UUID, name: String, folder: String, home: String, paths: [String], permits: [String], icon: Data?) {
         self.id = id
         self.name = name
         self.folder = folder
         self.home = home
-        self.bookmarks = bookmarks
+        self.paths = paths
+        self.permits = permits
         self.icon = icon
     }
 }

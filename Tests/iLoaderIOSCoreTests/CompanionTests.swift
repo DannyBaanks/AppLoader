@@ -3,7 +3,8 @@ import XCTest
 
 final class CompanionTests: XCTestCase {
     private let grant = GuestGrant(id: UUID(), name: "Música & <más>", folder: "a.app", home: "/var/x y",
-                                   bookmarks: [Data((0...255).map { UInt8($0) }), Data([0xfb, 0xff])], icon: nil)
+                                   paths: ["/var/x y/a.app", "/var/x y/ñ"], permits: ["ab;00;/x?y>z", ""],
+                                   icon: Data((0...255).map { UInt8($0) }))
 
     func testGrantSurvivesTheLink() throws {
         let parsed = try XCTUnwrap(Companion.parse(Companion.url(for: grant.id, grant: grant)))

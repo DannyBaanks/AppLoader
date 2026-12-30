@@ -78,7 +78,7 @@ extension AppViewModel {
                 try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
                 let grant = GuestGrant(
                     id: id, name: record.appName, folder: record.bundleFolderName, home: lcHomeDir.path,
-                    bookmarks: try [bundle, data].map { try GuestBookmark.make($0) },
+                    paths: [bundle.path, data.path], permits: try [bundle, data].map { try GuestPermit.make($0) },
                     icon: GuestIcon.splashIcon(for: record, in: bundle))
                 let link = try Companion.url(for: id, grant: grant)
                 // El enlace puede llegar antes de que AppLoader termine de ponerse al frente.

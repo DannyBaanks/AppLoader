@@ -327,7 +327,7 @@ void al_run_liveprocess_security_audit(
 @property(nonatomic, copy) NSString *guestDataPath;
 @property(nonatomic, assign) BOOL jitlessEnabled;
 /// Permisos prestados por AppLoader cuando quien abre la app es AppLoader 2.
-@property(nonatomic, copy) NSArray<NSData *> *lentBookmarks;
+@property(nonatomic, copy) NSArray<NSString *> *permits;
 @property(nonatomic, assign) al_scene_event_callback_t eventCallback;
 @property(nonatomic, assign) void *eventCtx;
 
@@ -377,11 +377,14 @@ void al_run_liveprocess_security_audit(
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (!self.launched) {
-        self.launched = YES;
-        [self startIsolatedGuestProcess];
-    }
+    [self launchIfNeeded];
     [self observeWindowScene];
+}
+
+- (void)launchIfNeeded {
+    if (self.launched || self.terminated) return;
+    self.launched = YES;
+    [self startIsolatedGuestProcess];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -447,7 +450,8 @@ void al_run_liveprocess_security_audit(
     NSData *dataBM = [dataURL bookmarkDataWithOptions:(1 << 11) includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
     if (bundleBM) [bookmarks addObject:bundleBM];
     if (dataBM) [bookmarks addObject:dataBM];
-    if (self.lentBookmarks) [bookmarks setArray:self.lentBookmarks];
+    // Un marcador solo le sirve a la app que lo creó; los permisos prestados van aparte.
+    if (self.permits) [bookmarks removeAllObjects];
     NSString *hostScheme = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"][0][@"CFBundleURLSchemes"][0];
 
     NSExtensionItem *item = [NSExtensionItem new];
@@ -457,6 +461,7 @@ void al_run_liveprocess_security_audit(
         @"selectedContainer": self.dataUUID,
         @"lcHomePath": self.lcHomePath,
         @"bookmarks": bookmarks,
+        @"permits": self.permits ?: @[],
         @"jitlessEnabled": @(self.jitlessEnabled),
     };
 
@@ -606,6 +611,8 @@ void al_run_liveprocess_security_audit(
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    // Al volver de otra app, iOS puede colocar la vista sin avisar con viewDidAppear.
+    if (self.view.window && !CGRectIsEmpty(self.view.bounds)) [self launchIfNeeded];
     if (self.contentView) {
         self.contentView.frame = self.view.bounds;
     }
@@ -686,12 +693,12 @@ void *al_create_guest_scene_controller(
     }
 }
 
-void al_set_guest_bookmarks(void *controller_ptr, const void *plist, size_t length) {
+void al_set_guest_permits(void *controller_ptr, const void *plist, size_t length) {
     if (!controller_ptr || !plist) return;
     AppLoaderGuestSceneViewController *vc = (__bridge AppLoaderGuestSceneViewController *)controller_ptr;
     NSData *data = [NSData dataWithBytes:plist length:length];
     NSArray *list = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
-    if ([list isKindOfClass:NSArray.class]) vc.lentBookmarks = list;
+    if ([list isKindOfClass:NSArray.class]) vc.permits = list;
 }
 
 void al_terminate_guest_scene_controller(void *controller_ptr) {

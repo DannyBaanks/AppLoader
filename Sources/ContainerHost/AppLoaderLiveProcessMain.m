@@ -196,6 +196,13 @@ int LiveProcessMain(int argc, char *argv[]) {
             NSLog(@"[AppLoader-LiveProcess] Bookmark resolution warning: %@", error);
         }
     }
+    // AppLoader 2 hosts guests stored in AppLoader's container; it forwards raw sandbox extensions.
+    int64_t (*consume)(const char *) = dlsym(RTLD_DEFAULT, "sandbox_extension_consume");
+    for (NSString *permit in appInfo[@"permits"]) {
+        if (!consume || consume(permit.UTF8String) < 0) {
+            NSLog(@"[AppLoader-LiveProcess] Sandbox extension rejected (errno=%d)", errno);
+        }
+    }
 
     return LiveContainerMain(argc, argv);
 }

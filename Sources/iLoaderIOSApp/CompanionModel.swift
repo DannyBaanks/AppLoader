@@ -78,14 +78,18 @@ final class CompanionModel: ObservableObject {
     }
 
     private func isValid(_ grant: GuestGrant) -> Bool {
-        grant.bookmarks.count == 2
-            && GuestBookmark.isUsable(grant.bookmarks[0], file: "Info.plist")
-            && GuestBookmark.isUsable(grant.bookmarks[1], file: nil)
+        grant.paths.count == 2 && grant.permits.count == 2
+            && zip(grant.permits, grant.paths).allSatisfy { GuestPermit.activate($0, folder: $1) }
     }
 
     private func launch(_ grant: GuestGrant) {
         let id = grant.id
         error = nil
+        guard isValid(grant) else {
+            active = id
+            error = "iOS no dejó que \(Companion.name) usara sus archivos."
+            return
+        }
         if host.isClosing(id) {
             Task {
                 await host.waitForExit(id)
@@ -98,9 +102,7 @@ final class CompanionModel: ObservableObject {
             host.close(id, pid: nil)
             host.prepare(
                 id, folder: grant.folder, lcHomePath: grant.home,
-                bundlePath: grant.bookmarks.first.flatMap(GuestBookmark.path) ?? "",
-                dataPath: grant.bookmarks.last.flatMap(GuestBookmark.path) ?? "",
-                lentBookmarks: grant.bookmarks
+                bundlePath: grant.paths[0], dataPath: grant.paths[1], permits: grant.permits
             ) { [weak self] event in
                 MainActor.assumeIsolated { self?.handle(event, id: id, launch: entry.launch) }
             }

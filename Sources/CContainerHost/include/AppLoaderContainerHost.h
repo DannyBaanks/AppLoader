@@ -78,9 +78,9 @@ void *al_create_guest_scene_controller(
     void *ctx
 );
 
-/// Replaces the bookmarks made from the paths with ones lent by the main AppLoader.
-/// `plist` is a serialized array of NSData. Call before the controller appears.
-void al_set_guest_bookmarks(void *controller_ptr, const void *plist, size_t length);
+/// Sandbox extension tokens lent by the main AppLoader, used instead of bookmarks.
+/// `plist` is a serialized array of NSString. Call before the controller appears.
+void al_set_guest_permits(void *controller_ptr, const void *plist, size_t length);
 
 /// Terminates the guest `LiveProcess.appex` hosted by `controller_ptr`.
 void al_terminate_guest_scene_controller(void *controller_ptr);

@@ -12,7 +12,7 @@ metadata = plistlib.loads(info.read_bytes())
 assert metadata["CFBundleIdentifier"] == "dev.isyco.iloaderios"
 assert (app / "PlugIns/LiveProcess.appex/LiveProcess").is_file()
 assert "AppLoaderPayloadSHA256" not in metadata
-for name in ("ISyMusic-180.png", "ISyMusic-LICENSE.txt"):
+for name in ("ISyCodeMovil-180.png", "ISyMusic-180.png", "ISyMusic-LICENSE.txt"):
     shutil.copyfile(resources / name, app / name)
 
 digest = hashlib.sha256()

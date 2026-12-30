@@ -1,3 +1,4 @@
+pub mod icon;
 pub mod music;
 
 use std::{

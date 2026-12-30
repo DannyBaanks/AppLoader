@@ -34,6 +34,8 @@ char *iloader_version(void);
 char *iloader_init(const char *storage_dir);
 
 char *iloader_inspect_ipa(const char *ipa_path);
+/* Copia a dest_dir los archivos del icono; data = lista de nombres, vacía si el .ipa no trae icono. */
+char *iloader_extract_icon(const char *ipa_path, const char *dest_dir);
 char *iloader_inspect_pairing(const char *pairing_path);
 char *iloader_probe_device(const char *pairing_path, const char *host_ip);
 

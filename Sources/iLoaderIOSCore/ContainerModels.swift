@@ -286,6 +286,18 @@ public struct IpaCompatibilityReport: Equatable, Sendable {
     }
 }
 
+public enum GuestDataFolder {
+    /// LiveContainer enlaza `tmp` con la carpeta temporal del proceso invitado, que AppLoader no puede
+    /// leer, y por eso iOS no logra comprimir los datos. Cada arranque vuelve a crear el enlace.
+    /// Una carpeta `tmp` real no se toca.
+    public static func removeTemporaryLink(in dataURL: URL) throws {
+        let tmp = dataURL.appendingPathComponent("tmp").path
+        let type = try? FileManager.default.attributesOfItem(atPath: tmp)[.type] as? FileAttributeType
+        guard type == .typeSymbolicLink else { return }
+        try FileManager.default.removeItem(atPath: tmp)
+    }
+}
+
 public enum ContainerSlotAllocator {
     /// Asigna el primer `keychainGroupId` libre en `1...127` para aislar el llavero virtual
     /// de cada aplicación contenida dentro de `com.kdt.livecontainer.shared.<N>`.

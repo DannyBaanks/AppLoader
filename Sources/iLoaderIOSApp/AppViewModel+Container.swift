@@ -652,6 +652,7 @@ extension AppViewModel {
         Task.detached { [dataURL, destZip] in
             // Con la app abierta, sus bases de datos podrían copiarse a medias.
             await self.stopGuest(record)
+            try? GuestDataFolder.removeTemporaryLink(in: dataURL)
             var coordError: NSError?
             var copyError: Error?
             let coordinator = NSFileCoordinator()

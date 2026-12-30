@@ -453,6 +453,13 @@ extension AppViewModel {
         UUID(uuidString: record.dataUUID).flatMap { guestProcesses[$0]?.pid }
     }
 
+    func otherOpenGuests(than guest: UUID) -> [ContainerAppRecord] {
+        containerApps.filter {
+            guard let id = UUID(uuidString: $0.dataUUID), id != guest else { return false }
+            return guestProcesses[id]?.pid.map(GuestHost.isAlive) ?? false
+        }
+    }
+
     func closeGuest(_ record: ContainerAppRecord) {
         guard let guest = UUID(uuidString: record.dataUUID) else { return }
         if activeGuestSession?.guest == guest { activeGuestSession = nil }

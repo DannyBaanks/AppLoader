@@ -90,6 +90,7 @@ struct RootTabView: View {
                     .tabItem {
                         Label("Instalar", systemImage: "arrow.down.app.fill")
                     }
+                    .badge(vm.catalogUpdateCount)
                     .tag(1)
 
                 MusicTabView(library: musicLibrary)
@@ -169,6 +170,8 @@ struct RootTabView: View {
                         controller: vm.guestHost.controller(for: session.guest),
                         pid: vm.guestProcesses[session.guest]?.pid,
                         bundleURL: vm.containerBundleURL(for: session.record),
+                        others: vm.otherOpenGuests(than: session.guest),
+                        onSwitch: { vm.launchContainerApp($0) },
                         onHide: { vm.activeGuestSession = nil },
                         onClose: { vm.closeGuest(session.record) }
                     )

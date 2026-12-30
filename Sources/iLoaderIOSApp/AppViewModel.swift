@@ -42,6 +42,12 @@ final class AppViewModel: ObservableObject {
     @Published var selectedIpaMeta: IpaMetadata?
     @Published var lastSignedIpaURL: URL?
 
+    /// Nuestras apps publicadas en GitHub, por Bundle ID.
+    @Published var catalog: [String: CatalogEntry] = [:]
+    @Published var isCheckingCatalog = false
+    @Published var catalogError: String?
+    var catalogCheckedAt: Date?
+
     @Published var activeGuestSession: ActiveGuestLaunchSession?
     /// Apps contenidas con proceso vivo, estén o no en pantalla.
     @Published var guestProcesses = GuestProcessTable()
@@ -471,6 +477,7 @@ final class AppViewModel: ObservableObject {
         syncSelfAppRecordAndVerifyCheckpoint()
         rescheduleAlertsAndBackground()
         ensureBundledAppsInstalled()
+        refreshCatalogIfStale()
         guard renewalSettings.enabled, !hasCheckedForegroundOnThisActivation else { return }
         hasCheckedForegroundOnThisActivation = true
         let due = RenewalPlanner.dueApps(apps: installedApps, settings: renewalSettings)

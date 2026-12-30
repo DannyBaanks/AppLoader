@@ -17,6 +17,9 @@ struct ContainerGuestRunnerView: View {
     let controller: UIViewController?
     let pid: Int?
     let bundleURL: URL
+    /// Otras apps abiertas, para saltar a ellas sin pasar por la biblioteca.
+    let others: [ContainerAppRecord]
+    let onSwitch: (ContainerAppRecord) -> Void
     /// Vuelve a la biblioteca; la app sigue abierta.
     let onHide: () -> Void
     /// Termina el proceso de la app.
@@ -27,13 +30,21 @@ struct ContainerGuestRunnerView: View {
     @State private var handleDimmed = false
     @State private var showSplash: Bool
     @State private var showHostMenu = false
+    // Arriba taparía los botones de la barra de casi cualquier app: empieza a media altura.
+    @AppStorage("hostMenuOnLeft") private var handleOnLeft = false
+    @AppStorage("hostMenuHeight") private var handleHeight = 0.5
+    @State private var handleDrag = CGSize.zero
+    private static let handleSize: CGFloat = 48
 
     init(session: ActiveGuestLaunchSession, controller: UIViewController?, pid: Int?, bundleURL: URL,
+         others: [ContainerAppRecord], onSwitch: @escaping (ContainerAppRecord) -> Void,
          onHide: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.session = session
         self.controller = controller
         self.pid = pid
         self.bundleURL = bundleURL
+        self.others = others
+        self.onSwitch = onSwitch
         self.onHide = onHide
         self.onClose = onClose
         // Si ya vivía no hay nada que cargar.
@@ -76,13 +87,15 @@ struct ContainerGuestRunnerView: View {
                 .padding(24)
             }
         }
-        .overlay(alignment: .topTrailing) {
+        .overlay {
             if session.showsHostMenu {
-                HostMenuButton(isPresented: $showHostMenu)
-                    .frame(width: 48, height: 48)
-                    .opacity(handleDimmed ? 0.7 : 1)
-                    .animation(.easeOut(duration: 0.6), value: handleDimmed)
-                    .padding([.top, .trailing], 6)
+                GeometryReader { area in
+                    HostMenuButton(isPresented: $showHostMenu, drag: $handleDrag) { place(handleAt($0, in: area.size), in: area.size) }
+                        .frame(width: Self.handleSize, height: Self.handleSize)
+                        .opacity(handleDimmed ? 0.7 : 1)
+                        .animation(.easeOut(duration: 0.6), value: handleDimmed)
+                        .position(handleAt(handleDrag, in: area.size))
+                }
             }
         }
         .background(Color.black.ignoresSafeArea())
@@ -91,6 +104,9 @@ struct ContainerGuestRunnerView: View {
             isPresented: $showHostMenu,
             titleVisibility: .visible
         ) {
+            ForEach(others) { app in
+                Button("Ir a \(app.appName)") { onSwitch(app) }
+            }
             Button("Volver a AppLoader", action: onHide)
             Button("Cerrar \(session.record.appName)", role: .destructive, action: onClose)
             Button("Cancelar", role: .cancel) {}
@@ -109,10 +125,52 @@ struct ContainerGuestRunnerView: View {
     }
 }
 
+extension ContainerGuestRunnerView {
+    /// Centro del botón: donde quedó guardado más lo que lleva arrastrado, sin salir de la pantalla.
+    private func handleAt(_ drag: CGSize, in area: CGSize) -> CGPoint {
+        let half = Self.handleSize / 2
+        let x = (handleOnLeft ? half : area.width - half) + drag.width
+        let y = handleHeight * area.height + drag.height
+        return CGPoint(x: min(max(x, half), max(half, area.width - half)),
+                       y: min(max(y, half), max(half, area.height - half)))
+    }
+
+    /// Al soltarlo se pega al borde más cercano y recuerda la altura.
+    private func place(_ point: CGPoint, in area: CGSize) {
+        guard area.width > 0, area.height > 0 else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            handleOnLeft = point.x < area.width / 2
+            handleHeight = point.y / area.height
+            handleDrag = .zero
+        }
+    }
+}
+
 /// El botón tiene una vista propia sobre la escena remota. Solo el fondo
 /// circular lleva margen interior para que toda la superficie reciba toques.
 private struct HostMenuButton: UIViewRepresentable {
     @Binding var isPresented: Bool
+    @Binding var drag: CGSize
+    let onDrop: (CGSize) -> Void
+
+    final class Coordinator: NSObject {
+        var parent: HostMenuButton
+        init(_ parent: HostMenuButton) { self.parent = parent }
+
+        @objc func pan(_ gesture: UIPanGestureRecognizer) {
+            // En coordenadas de la ventana: el propio botón se mueve bajo el dedo.
+            let moved = gesture.translation(in: nil)
+            let offset = CGSize(width: moved.x, height: moved.y)
+            switch gesture.state {
+            case .began, .changed: parent.drag = offset
+            case .ended: parent.onDrop(offset)
+            case .cancelled, .failed: parent.drag = .zero
+            default: break
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UIButton {
         var config = UIButton.Configuration.plain()
@@ -127,10 +185,13 @@ private struct HostMenuButton: UIViewRepresentable {
             isPresented = true
         })
         button.accessibilityLabel = "Menú de AppLoader"
+        button.accessibilityHint = "Arrástralo para moverlo"
+        button.addGestureRecognizer(UIPanGestureRecognizer(
+            target: context.coordinator, action: #selector(Coordinator.pan)))
         return button
     }
 
-    func updateUIView(_ button: UIButton, context: Context) {}
+    func updateUIView(_ button: UIButton, context: Context) { context.coordinator.parent = self }
 }
 
 private struct GuestSceneRepresentable: UIViewControllerRepresentable {

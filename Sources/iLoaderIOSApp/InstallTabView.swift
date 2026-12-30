@@ -37,6 +37,8 @@ struct InstallTabView: View {
                         emptyState
                     }
 
+                    CatalogSection()
+
                     Text("Instala solo apps propias o que tengas permiso de modificar. Las apps con DRM de la App Store no se pueden firmar.")
                         .font(.footnote)
                         .foregroundStyle(ALColor.textSecondary)
@@ -87,7 +89,7 @@ struct InstallTabView: View {
             .padding(.top, ALSpacing.sm)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, ALSpacing.xl * 2)
+        .padding(.vertical, ALSpacing.lg)
     }
 
     // MARK: - App elegida

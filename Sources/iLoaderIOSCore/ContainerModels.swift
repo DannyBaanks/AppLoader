@@ -188,6 +188,8 @@ public struct OperationJournalEntry: Codable, Equatable, Sendable {
     public let stage: String
     public let startedAt: Date
     public let backupIpaPath: String?
+    /// Distingue entre clones con el mismo Bundle ID. Falta en diarios de versiones anteriores.
+    public let targetFolderName: String?
 
     public init(
         operationKind: String,
@@ -196,7 +198,8 @@ public struct OperationJournalEntry: Codable, Equatable, Sendable {
         modality: ExecutionModality,
         stage: String,
         startedAt: Date = Date(),
-        backupIpaPath: String? = nil
+        backupIpaPath: String? = nil,
+        targetFolderName: String? = nil
     ) {
         self.operationKind = operationKind
         self.targetBundleId = targetBundleId
@@ -205,6 +208,7 @@ public struct OperationJournalEntry: Codable, Equatable, Sendable {
         self.stage = stage
         self.startedAt = startedAt
         self.backupIpaPath = backupIpaPath
+        self.targetFolderName = targetFolderName
     }
 }
 
@@ -297,5 +301,12 @@ public enum ContainerSlotAllocator {
     public static func bundleFolderName(bundleId: String) -> String {
         let safe = Validators.sanitizeFilename(bundleId)
         return safe.hasSuffix(".app") ? safe : "\(safe).app"
+    }
+
+    /// App que actualiza un `.ipa` importado desde la biblioteca. Un clon comparte Bundle ID con la
+    /// original pero vive en otra carpeta; solo se actualiza desde sus propios detalles.
+    public static func importTarget(bundleId: String, in apps: [ContainerAppRecord]) -> ContainerAppRecord? {
+        let folder = bundleFolderName(bundleId: bundleId)
+        return apps.first { $0.bundleFolderName == folder }
     }
 }

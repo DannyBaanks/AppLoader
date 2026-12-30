@@ -131,7 +131,7 @@ public final class AppLibraryStore {
 
     public func upsertContainerApp(_ record: ContainerAppRecord) throws -> AppLibraryState {
         var state = load()
-        if let idx = state.containerApps.firstIndex(where: { $0.bundleFolderName == record.bundleFolderName || $0.bundleId == record.bundleId }) {
+        if let idx = state.containerApps.firstIndex(where: { $0.bundleFolderName == record.bundleFolderName }) {
             state.containerApps[idx] = record
         } else {
             state.containerApps.insert(record, at: 0)

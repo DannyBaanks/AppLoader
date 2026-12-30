@@ -41,6 +41,8 @@ En la pestaña **Apps**:
 - **En tu iPhone (nativas):** cada fila muestra cuándo vence y el botón **Renovar** (Fast Refresh ~2s vía `misagent`). Toca la fila para la autorización individual de renovación automática (opt-in), el último intento y los detalles técnicos.
 - **Deslizar a la izquierda:** en las nativas sale **Quitar** (solo la saca de la lista; no la desinstala del iPhone) y en las contenidas **Eliminar** (con opción de conservar sus datos). Siempre pide confirmar. AppLoader misma no se puede quitar.
 - **Dentro de AppLoader (contenidas):** cada fila muestra si está lista y el botón **Abrir** (dentro de `LiveProcess`) o **Firmar** si hay que refirmarla. Toca la fila para **Volver a firmar**, **Actualizar con otro .ipa** (conserva datos), **Respaldar sus datos (.zip)** o **Eliminar** (con opción de conservar o borrar datos).
+- **Varias abiertas a la vez:** en el botón flotante, **Volver a AppLoader** deja la app viva y su fila dice **Abierta**; al volver a abrirla, desde la lista o desde su icono de Inicio, aparece el mismo proceso sin pantalla de carga. **Cerrar** la termina. Quedan vivas hasta 3: al abrir otra se cierra la que llevas más tiempo sin usar. iOS también puede cerrar una oculta si le falta memoria.
+- **Se cierran solas** antes de volver a firmarlas, actualizarlas, respaldarlas o eliminarlas, para no dañar sus datos.
 
 ## 5. Apps incluidas (p. ej. WebDriverAgent)
 

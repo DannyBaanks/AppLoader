@@ -25,12 +25,13 @@
 </p>
 
 <p>
-  <a href="https://github.com/DannyBaanks/AppLoader/releases/download/v0.6.6/AppLoader.ipa"><strong>Descargar AppLoader 0.6.6 para iPhone</strong></a>
+  <a href="https://github.com/DannyBaanks/AppLoader/releases/download/v0.7.0/AppLoader.ipa"><strong>Descargar AppLoader 0.7.0 para iPhone</strong></a>
   &nbsp;·&nbsp; <a href="#apple-id">¿Error de Apple ID −20970 o −29004?</a>
   &nbsp;·&nbsp; <a href="#renovar">Renovar y actualizar</a>
 </p>
 
 <p>
+  <a href="#novedades">Novedades</a> &nbsp;&middot;&nbsp;
   <a href="#que-incluye">Características</a> &nbsp;&middot;&nbsp;
   <a href="#capturas">Capturas</a> &nbsp;&middot;&nbsp;
   <a href="#instalacion-rapida">Instalación</a> &nbsp;&middot;&nbsp;
@@ -53,7 +54,7 @@ Si ves `GrandSlam error during initial login request`, Apple rechazó la solicit
 | `Auth error -20970: Your account information was entered incorrectly.` | Confirma el correo de tu cuenta Apple y actualiza la app donde aparece el error. |
 | `Auth error -29004: This action could not be completed due to possible environment mismatch.` | Revisa la versión de la app y el servidor Anisette que usa para iniciar sesión. |
 
-**Si falla AppLoader en el iPhone**, instala [AppLoader 0.6.6](https://github.com/DannyBaanks/AppLoader/releases/tag/v0.6.6). Esta versión usa `isideload 1.0.2` para el inicio de sesión y Anisette. También muestra la etapa y el código del error sin volcar el registro de la cuenta. En **Ajustes → Cuenta Apple → Opciones avanzadas**, revisa el servidor que ya tenías elegido. Si confías en el servidor de iLoader, puedes probar **iLoader (ani.iloader.app)**.
+**Si falla AppLoader en el iPhone**, instala [AppLoader 0.7.0](https://github.com/DannyBaanks/AppLoader/releases/tag/v0.7.0). Desde la 0.6.6, AppLoader usa `isideload 1.0.2` para el inicio de sesión y Anisette. También muestra la etapa y el código del error sin volcar el registro de la cuenta. En **Ajustes → Cuenta Apple → Opciones avanzadas**, revisa el servidor que ya tenías elegido. Si confías en el servidor de iLoader, puedes probar **iLoader (ani.iloader.app)**.
 
 **Si falla iLoader en la computadora** antes de instalar la IPA, actualiza primero iLoader. [iLoader 2.4.8](https://github.com/nab138/iloader/releases/tag/v2.4.8) incluye la corrección de `-20970`. Después selecciona el iPhone y pulsa **Importar IPA** para firmar e instalar `AppLoader.ipa`.
 
@@ -70,15 +71,37 @@ Si la fecha de vencimiento sigue igual, activa el Wi-Fi y tu VPN local (LocalDev
 
 Si ya tienes AppLoader y funciona la firma en el iPhone, puedes actualizarlo desde la propia app. Probamos estos pasos al pasar de la compilación 9 a la 11 de la versión 0.6.6.
 
-1. Descarga [AppLoader.ipa](https://github.com/DannyBaanks/AppLoader/releases/download/v0.6.6/AppLoader.ipa) y conecta el iPhone desbloqueado por USB.
-2. En el gestor de archivos de Linux, abre el área de documentos del iPhone y copia la IPA a la carpeta **AppLoader**. Puedes nombrarla `AppLoader-0.6.6-11.ipa` para distinguirla de descargas anteriores.
+1. Descarga [AppLoader.ipa](https://github.com/DannyBaanks/AppLoader/releases/download/v0.7.0/AppLoader.ipa) y conecta el iPhone desbloqueado por USB.
+2. En el gestor de archivos de Linux, abre el área de documentos del iPhone y copia la IPA a la carpeta **AppLoader**. Puedes nombrarla `AppLoader-0.7.0-12.ipa` para distinguirla de descargas anteriores.
 3. Con la VPN local activa, abre **Apps** en AppLoader y toca la fila **AppLoader**. Pulsa **Actualizar AppLoader con un .ipa**.
-4. En el selector de Archivos, abre **En mi iPhone → AppLoader** y elige la IPA. Para este release, comprueba que el aviso indique **0.6.6 (11)** y que el SHA-256 empiece por `5ce28224092a`.
-5. Pulsa **Instalar actualización**. iOS cerrará la app. Vuelve a abrirla y busca **AppLoader 0.6.6 (11) actualizado y verificado**. AppLoader guarda la IPA verificada para futuras renovaciones.
+4. En el selector de Archivos, abre **En mi iPhone → AppLoader** y elige la IPA. Para este release, comprueba que el aviso indique **0.7.0 (12)** y que el SHA-256 empiece por `950e85632fa6`.
+5. Pulsa **Instalar actualización**. iOS cerrará la app. Vuelve a abrirla y busca **AppLoader 0.7.0 (12) actualizado y verificado**. AppLoader guarda la IPA verificada para futuras renovaciones.
 
 Si tu versión todavía no ofrece esta opción o el inicio de sesión falla antes de firmar, usa **Importar IPA** en iLoader desde la computadora.
 
-**Teclado en 0.6.6** · Toca fuera del campo o pulsa **Listo** para ocultarlo sin cambiar de pestaña. También puedes usar **Listo** en el teclado numérico del código de verificación.
+Desde la 0.7.0 también puedes buscar versiones nuevas en **Instalar → Nuestras apps**, sin pasar por la computadora.
+
+**Teclado** · Toca fuera del campo o pulsa **Listo** para ocultarlo sin cambiar de pestaña. También puedes usar **Listo** en el teclado numérico del código de verificación.
+
+---
+
+<a id="novedades"></a>
+<h2>Novedades de la 0.7.0</h2>
+
+<div align="center">
+  <img src="docs/assets/contained-apps.png" alt="ISyMusic e ISyCode Móvil abiertas a la vez dentro de AppLoader, sin instalarlas en iOS" width="620" />
+  <br />
+  <sub>Capturas directas de un iPhone 12 con iOS 18.7.8. Las dos apps estaban abiertas a la vez, cada una con su propio proceso, y ninguna estaba instalada en iOS.</sub>
+</div>
+
+<br />
+
+- **Varias apps abiertas a la vez.** Hasta 3 apps contenidas siguen vivas al volver a AppLoader. Al reabrirlas aparecen donde las dejaste, sin pantalla de carga, y la música sigue sonando mientras usas otra.
+- **Salto directo.** El botón flotante muestra **Ir a…** con las otras apps abiertas. Puedes arrastrarlo al borde que prefieras.
+- **AppLoader 2.** Una segunda copia, creada y firmada en el propio iPhone, para las apps que abres con su icono de Inicio. Así tienen su tarjeta en el selector y AppLoader queda libre. [Cómo crearla](#apploader-2)
+- **Nuestras apps.** ISyCode Móvil, ISyMusic, ISyWebKit y AppLoader se descargan desde GitHub Releases. Antes de firmar se comprueba su huella SHA-256.
+- **Más bibliotecas.** Catálogos de otros autores en formato AltStore/SideStore, apagados hasta que tú los actives.
+- **Iconos reales.** La biblioteca muestra el icono que trae cada <code>.ipa</code>.
 
 ---
 
@@ -102,8 +125,9 @@ Si tu versión todavía no ofrece esta opción o el inicio de sesión falla ante
       <ul>
         <li>Parcheo <code>MH_EXECUTE &rarr; MH_DYLIB</code> sin inyección de tweaks externos por defecto.</li>
         <li>Firma JIT-less sin entitlements en dylib y con el Bundle ID exacto del host (evita rechazos AMFI <code>-415</code> / <code>0xe8008029</code>).</li>
+        <li>Hasta 3 apps abiertas a la vez, cada una con su proceso, y salto directo entre ellas.</li>
         <li>Aislamiento verificado por kernel (LC-12) + respaldo <code>.zip</code> y actualización conservando datos.</li>
-        <li>Icono propio en Inicio para cada app contenida (<em>detalles de la app &rarr; Agregar a Inicio</em>), con una guía deslizable paso a paso: usa el icono del <code>.ipa</code>, abre esa app directo y sin el botón flotante. El icono de AppLoader sigue abriendo la biblioteca; la app se queda abierta detrás.</li>
+        <li>Icono propio en Inicio para cada app contenida (<em>detalles de la app &rarr; Agregar a Inicio</em>), con una guía deslizable paso a paso: usa el icono del <code>.ipa</code>, abre esa app directo y sin el botón flotante. El icono de AppLoader sigue abriendo la biblioteca; la app se queda abierta detrás. Con <a href="#apploader-2">AppLoader 2</a> tienen su propia ventana.</li>
       </ul>
     </td>
     <td width="33.3%" valign="top">
@@ -294,7 +318,17 @@ env -u XDG_CONFIG_HOME swift test
     </li>
     <li>En la pestaña <kbd>Instalar</kbd>, selecciona un archivo <code>.ipa</code> sin FairPlay DRM, revisa el panel de compatibilidad y elige <strong>Importar como aplicación contenida</strong>.</li>
     <li>Desde la pestaña <kbd>Apps</kbd>, pulsa <strong>Abrir</strong> para lanzarla, o usa el detalle de la app para <strong>Refirmar</strong>, <strong>Actualizar IPA conservando datos</strong>, <strong>Exportar respaldo (.zip)</strong> o <strong>Eliminar</strong>.</li>
+    <li>Con una app abierta, toca el botón flotante: <strong>Volver a AppLoader</strong> la deja viva, <strong>Ir a…</strong> salta a otra abierta y <strong>Cerrar</strong> la termina. Al abrir una cuarta se cierra la que llevas más tiempo sin usar. iOS también puede cerrar una oculta si le falta memoria.</li>
   </ol>
+
+  <a id="apploader-2"></a>
+  <h4>AppLoader 2: una ventana aparte para tus apps con icono</h4>
+  <ol>
+    <li>Con la VPN local activa, abre <kbd>Ajustes</kbd> &rarr; <strong>AppLoader 2</strong> &rarr; <strong>Crear</strong>. AppLoader hace y firma una copia de sí misma, sin descargar nada.</li>
+    <li>En los detalles de cada app, usa <strong>Agregar a Inicio</strong>. Los iconos que ya tenías funcionan, pero pasan un momento por AppLoader hasta que los agregues otra vez.</li>
+    <li>Cuando actualices AppLoader, vuelve ahí y toca <strong>Actualizar AppLoader 2</strong>.</li>
+  </ol>
+  <p>Ocupa uno de los 3 lugares de una cuenta gratuita y se renueva como las demás. Los datos no se mueven: AppLoader le presta el permiso de cada carpeta. Una app nunca queda abierta en las dos a la vez.</p>
 
   <blockquote>
     <strong>Nota sobre límites del contenedor:</strong> entre distintas apps invitadas existe separación lógica de carpetas (<code>Data/Application/&lt;UUID&gt;</code>) y slots de Keychain, no un sandbox de sistema distinto por cada invitado. No soporta FairPlay DRM, notificaciones push remotas (APNs), widgets de SpringBoard ni motores que requieran JIT estricto.
@@ -303,7 +337,20 @@ env -u XDG_CONFIG_HOME swift test
 </details>
 
 <details>
-  <summary><strong>4. Túnel YouTube a iPhone, metadatos HD y flujo hacia ISyMusic PWA</strong></summary>
+  <summary><strong>4. Nuestras apps y bibliotecas de otros autores</strong></summary>
+  <br />
+
+  <ul>
+    <li><strong>Nuestras apps</strong> (pestaña <kbd>Instalar</kbd>): <strong>Obtener</strong> te deja elegir entre abrir la app dentro de AppLoader o instalarla en el iPhone. Ninguna se instala sola. <strong>Actualizar</strong> aparece cuando hay una versión nueva y conserva los datos.</li>
+    <li><strong>Más bibliotecas:</strong> PokeMMO, UTM, DolphiniOS, Provenance, AltStore, la comunidad de SideStore o la que agregues por enlace <code>https</code>. ISyCo no hace ni revisa esas apps.</li>
+    <li><strong>Comprobación:</strong> nuestras apps se comparan con la huella SHA-256 que declara GitHub. Muchas bibliotecas de otros autores no publican huella; en ese caso solo se comprueba el Bundle ID y la fila lo indica.</li>
+    <li><strong>Privacidad:</strong> AppLoader consulta la API pública de GitHub al abrirse, como mucho cada 6 horas, sin enviar tu cuenta. Las otras bibliotecas no se consultan hasta que las activas.</li>
+  </ul>
+
+</details>
+
+<details>
+  <summary><strong>5. Túnel YouTube a iPhone, metadatos HD y flujo hacia ISyMusic PWA</strong></summary>
   <br />
 
   <p>La pestaña <kbd>Música</kbd> está enfocada exclusivamente en <strong>descargar</strong> y <strong>etiquetar</strong> audio para tu reproductor externo (por ejemplo, <a href="https://github.com/DannyBaanks/ISyMusic">ISyMusic</a>), sin duplicar controles de reproducción.</p>
@@ -334,7 +381,7 @@ env -u XDG_CONFIG_HOME swift test
 </details>
 
 <details>
-  <summary><strong>5. Arquitectura técnica y estructura del repositorio</strong></summary>
+  <summary><strong>6. Arquitectura técnica y estructura del repositorio</strong></summary>
   <br />
 
   <div align="center">
@@ -381,7 +428,7 @@ env -u XDG_CONFIG_HOME swift test
 </details>
 
 <details>
-  <summary><strong>6. Estado de verificación en hardware físico (LC-01 .. LC-14)</strong></summary>
+  <summary><strong>7. Estado de verificación en hardware físico (LC-01 .. LC-14)</strong></summary>
   <br />
 
   <table>
@@ -437,12 +484,40 @@ env -u XDG_CONFIG_HOME swift test
     </tr>
   </table>
 
+  <h4>Pruebas de la 0.7.0 en un iPhone 12 (iOS 18.7.8)</h4>
+  <table>
+    <tr>
+      <th align="left">Prueba</th>
+      <th align="left">Estado</th>
+    </tr>
+    <tr>
+      <td>Dos apps contenidas vivas a la vez, una en AppLoader y otra en AppLoader 2</td>
+      <td><strong>DEMONSTRATED</strong></td>
+    </tr>
+    <tr>
+      <td>Volver a una app abierta conserva el mismo proceso, sin recargar</td>
+      <td><strong>DEMONSTRATED</strong></td>
+    </tr>
+    <tr>
+      <td>La música avanza al mismo ritmo durante 40 s con otra app delante</td>
+      <td><strong>DEMONSTRATED</strong></td>
+    </tr>
+    <tr>
+      <td>AppLoader 2 creada y firmada desde el propio iPhone, con los datos de cada app</td>
+      <td><strong>DEMONSTRATED</strong></td>
+    </tr>
+    <tr>
+      <td>Permisos de AppLoader 2 e iconos de Inicio después de reiniciar el iPhone</td>
+      <td><strong>NOT_DEMONSTRATED</strong></td>
+    </tr>
+  </table>
+
   <p>Detalle completo, trazas AMFI y procedimiento de rollback en <a href="docs/APPLOADER_GATES.md"><code>docs/APPLOADER_GATES.md</code></a>.</p>
 
 </details>
 
 <details>
-  <summary><strong>7. Solución de problemas frecuentes</strong></summary>
+  <summary><strong>8. Solución de problemas frecuentes</strong></summary>
   <br />
 
   <table>
@@ -470,6 +545,11 @@ env -u XDG_CONFIG_HOME swift test
       <td>Contenedor marcado como <em>Requiere refirma</em></td>
       <td>El certificado activo de tu equipo cambió o fue revocado</td>
       <td>Abre los detalles del contenedor en <kbd>Apps</kbd> y pulsa <strong>Refirmar</strong>; sus datos en <code>Data/Application/&lt;UUID&gt;</code> se conservan.</td>
+    </tr>
+    <tr>
+      <td>No se puede actualizar, respaldar o eliminar una app contenida</td>
+      <td>Está abierta en AppLoader 2</td>
+      <td>Quita AppLoader 2 del selector de apps y repite la acción.</td>
     </tr>
   </table>
 

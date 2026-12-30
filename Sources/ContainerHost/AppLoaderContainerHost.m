@@ -339,6 +339,8 @@ void al_run_liveprocess_security_audit(
 @property(nonatomic, assign) BOOL cleanupCalled;
 @property(nonatomic, assign) BOOL launched;
 @property(nonatomic, assign) BOOL reportedError;
+@property(nonatomic, assign) BOOL terminated;
+@property(nonatomic, weak) UIWindowScene *observedScene;
 - (void)terminateGuest;
 @end
 
@@ -377,6 +379,32 @@ void al_run_liveprocess_security_audit(
         self.launched = YES;
         [self startIsolatedGuestProcess];
     }
+    [self observeWindowScene];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self setGuestForeground:YES];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    // Oculta, pero viva: para el invitado es como pasar a segundo plano.
+    [self setGuestForeground:NO];
+}
+
+- (void)setGuestForeground:(BOOL)foreground {
+    [self.presenter.scene updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
+        settings.foreground = foreground;
+    }];
+}
+
+- (void)observeWindowScene {
+    UIWindowScene *scene = self.view.window.windowScene;
+    if (!self.sceneID || !scene || self.cleanupCalled || self.observedScene == scene) return;
+    [self.observedScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
+    [scene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
+    self.observedScene = scene;
 }
 
 - (void)emitEvent:(int)kind pid:(int)pid message:(NSString *)msg {
@@ -441,22 +469,29 @@ void al_run_liveprocess_security_audit(
         }
     }];
 
-    [self.extension beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *identifier) {
-        if (!identifier) {
-            [weakSelf emitEvent:1 pid:0 message:@"No se pudo iniciar el proceso aislado LiveProcess (cierre inesperado al arrancar)."];
-            return;
-        }
-        weakSelf.requestIdentifier = identifier;
-        weakSelf.pid = [weakSelf.extension pidForRequestIdentifier:identifier];
-        [weakSelf emitEvent:0 pid:weakSelf.pid message:@"Ejecutando en LiveProcess aislado"];
+    NSExtension *extension = self.extension;
+    [extension beginExtensionRequestWithInputItems:@[item] completion:^(NSUUID *identifier) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf setupScenePresenter];
+            typeof(self) strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.terminated) {
+                // Se cerró antes de que iOS entregara el PID: sin esto quedaría un proceso sin dueño.
+                if (identifier) [extension _kill:SIGKILL];
+                return;
+            }
+            if (!identifier) {
+                [strongSelf emitEvent:1 pid:0 message:@"No se pudo iniciar el proceso aislado LiveProcess (cierre inesperado al arrancar)."];
+                return;
+            }
+            strongSelf.requestIdentifier = identifier;
+            strongSelf.pid = [extension pidForRequestIdentifier:identifier];
+            [strongSelf emitEvent:0 pid:strongSelf.pid message:@"Ejecutando en LiveProcess aislado"];
+            [strongSelf setupScenePresenter];
         });
     }];
 }
 
 - (void)setupScenePresenter {
-    if (self.pid <= 0) return;
+    if (self.pid <= 0 || self.terminated) return;
 
     RBSProcessPredicate *predicate = [PrivClass(RBSProcessPredicate) predicateMatchingIdentifier:@(self.pid)];
     FBProcessManager *manager = [PrivClass(FBProcessManager) sharedInstance];
@@ -549,9 +584,8 @@ void al_run_liveprocess_security_audit(
         [self.view addSubview:self.contentView];
     }
 
-    if (self.sceneID && self.view.window.windowScene) {
-        [self.view.window.windowScene _registerSettingsDiffActionArray:@[self] forKey:self.sceneID];
-    }
+    [self observeWindowScene];
+    if (!self.view.window) [self setGuestForeground:NO];
 }
 
 - (void)_performActionsForUIScene:(UIScene *)scene
@@ -590,20 +624,22 @@ void al_run_liveprocess_security_audit(
     self.cleanupCalled = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.sceneID) {
-            if (self.view.window.windowScene) {
-                [self.view.window.windowScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
-            }
+            // Oculta ya no tiene ventana: se usa la escena donde se registró.
+            [self.observedScene _unregisterSettingsDiffActionArrayForKey:self.sceneID];
             [[PrivClass(FBSceneManager) sharedInstance] destroyScene:self.sceneID withTransitionContext:nil];
         }
         [self.presenter invalidate];
         self.presenter = nil;
         if (@available(iOS 17.0, *)) {
+            [self.hostingController invalidate];
+            [self.hostingController.sceneViewController removeFromParentViewController];
             self.hostingController = nil;
         }
     });
 }
 
 - (void)terminateGuest {
+    self.terminated = YES;
     self.reportedError = YES;
     self.eventCallback = NULL;
     if (self.extension && self.pid > 0 && getpgid(self.pid) > 0) {

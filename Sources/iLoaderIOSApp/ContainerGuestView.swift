@@ -2,74 +2,60 @@ import SwiftUI
 import UIKit
 import iLoaderIOSCore
 
+/// La app contenida que está en pantalla. Su proceso puede vivir antes y después de esta sesión.
 struct ActiveGuestLaunchSession: Identifiable {
-    let id = UUID()
-    var showsHostMenu: Bool = true
-    var pid: Int = 0
-    var failed = false
+    /// El arranque del proceso: reabrir una app viva conserva el mismo `id`.
+    let id: UUID
+    let guest: UUID
     let record: ContainerAppRecord
-    let lcHomePath: String
-    let guestBundlePath: String
-    let guestDataPath: String
-
-    /// iOS puede matar al invitado con AppLoader en segundo plano; entonces hay que abrirlo de nuevo.
-    var isRunning: Bool { !failed && (pid == 0 || getpgid(pid_t(pid)) > 0) }
+    var showsHostMenu: Bool
+    var error: String?
 }
 
 struct ContainerGuestRunnerView: View {
     let session: ActiveGuestLaunchSession
+    let controller: UIViewController?
+    let pid: Int?
     let bundleURL: URL
+    /// Vuelve a la biblioteca; la app sigue abierta.
+    let onHide: () -> Void
+    /// Termina el proceso de la app.
     let onClose: () -> Void
-    let onStarted: (Int) -> Void
-    let onErrorRecorded: (String) -> Void
 
-    @State private var statusText: String = "Iniciando LiveProcess aislado…"
-    @State private var runningPid: Int = 0
-    @State private var runtimeError: String?
-    @State private var sceneHandle: GuestSceneHandle?
     // El botón se atenúa tras 5 s sin mover ni reducir el área táctil.
-    // Un toque abre el menú del host (cerrar). El invitado ocupa TODA la pantalla.
+    // Un toque abre el menú del host. El invitado ocupa TODA la pantalla.
     @State private var handleDimmed = false
-    @State private var showSplash = true
+    @State private var showSplash: Bool
     @State private var showHostMenu = false
+
+    init(session: ActiveGuestLaunchSession, controller: UIViewController?, pid: Int?, bundleURL: URL,
+         onHide: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.session = session
+        self.controller = controller
+        self.pid = pid
+        self.bundleURL = bundleURL
+        self.onHide = onHide
+        self.onClose = onClose
+        // Si ya vivía no hay nada que cargar.
+        _showSplash = State(initialValue: pid == nil)
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            GuestSceneRepresentable(
-                session: session,
-                onHandleReady: { handle in
-                    self.sceneHandle = handle
-                },
-                onEvent: { event in
-                    switch event {
-                    case .started(let pid, let msg):
-                        self.runningPid = pid
-                        self.statusText = msg
-                        onStarted(pid)
-                        // El invitado tarda un momento en dibujar su primer cuadro.
-                        withAnimation(.easeOut(duration: 0.2).delay(0.4)) { showSplash = false }
-                    case .error(let msg):
-                        self.runtimeError = msg
-                        self.statusText = "Error de ejecución"
-                        onErrorRecorded(msg)
-                    case .exited(let msg):
-                        self.statusText = msg
-                        self.runningPid = 0
-                        onClose()
-                    }
-                }
-            )
-            .ignoresSafeArea()
+            if let controller {
+                GuestSceneRepresentable(controller: controller)
+                    .ignoresSafeArea()
+            }
 
-            if showSplash && runtimeError == nil {
+            if showSplash && session.error == nil {
                 GuestSplash(app: session.record, bundleURL: bundleURL)
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
 
-            if let err = runtimeError {
+            if let err = session.error {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.largeTitle)
@@ -82,10 +68,7 @@ struct ContainerGuestRunnerView: View {
                         .foregroundColor(.white.opacity(0.85))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
-                    Button("Volver a AppLoader") {
-                        sceneHandle?.terminate()
-                        onClose()
-                    }
+                    Button("Volver a AppLoader", action: onHide)
                     .buttonStyle(.borderedProminent)
                 }
                 .padding(24)
@@ -108,24 +91,20 @@ struct ContainerGuestRunnerView: View {
             isPresented: $showHostMenu,
             titleVisibility: .visible
         ) {
-            Button("Cerrar y volver a AppLoader", role: .destructive) {
-                sceneHandle?.terminate()
-                onClose()
-            }
+            Button("Volver a AppLoader", action: onHide)
+            Button("Cerrar \(session.record.appName)", role: .destructive, action: onClose)
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text(runningPid > 0
-                 ? "Corriendo en LiveProcess (PID \(runningPid))"
-                 : statusText)
+            Text(pid.map { "Si vuelves a AppLoader, sigue abierta (PID \($0))." } ?? "Todavía está abriendo.")
         }
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 handleDimmed = true
             }
         }
-        .onDisappear {
-            sceneHandle?.terminate()
-            sceneHandle = nil
+        .onChange(of: pid) { pid in
+            // El invitado tarda un momento en dibujar su primer cuadro.
+            if pid != nil { withAnimation(.easeOut(duration: 0.2).delay(0.4)) { showSplash = false } }
         }
     }
 }
@@ -155,29 +134,15 @@ private struct HostMenuButton: UIViewRepresentable {
 }
 
 private struct GuestSceneRepresentable: UIViewControllerRepresentable {
-    let session: ActiveGuestLaunchSession
-    let onHandleReady: (GuestSceneHandle) -> Void
-    let onEvent: (GuestSceneEvent) -> Void
+    let controller: UIViewController
 
-    func makeUIViewController(context: Context) -> UIViewController {
-        if let created = ContainerHostBridge.createGuestSceneController(
-            guestFolderName: session.record.bundleFolderName,
-            dataUUID: session.record.dataUUID,
-            lcHomePath: session.lcHomePath,
-            guestBundlePath: session.guestBundlePath,
-            guestDataPath: session.guestDataPath,
-            jitlessEnabled: true,
-            onEvent: onEvent
-        ) {
-            DispatchQueue.main.async {
-                onHandleReady(created.handle)
-            }
-            return created.controller
-        }
-        let fallback = UIViewController()
-        fallback.view.backgroundColor = .black
-        return fallback
+    func makeUIViewController(context: Context) -> GuestStageController {
+        GuestStageController(guest: controller)
     }
 
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+    func updateUIViewController(_ stage: GuestStageController, context: Context) {}
+
+    static func dismantleUIViewController(_ stage: GuestStageController, coordinator: ()) {
+        stage.release()
+    }
 }

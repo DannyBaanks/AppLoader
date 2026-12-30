@@ -43,6 +43,9 @@ final class AppViewModel: ObservableObject {
     @Published var lastSignedIpaURL: URL?
 
     @Published var activeGuestSession: ActiveGuestLaunchSession?
+    /// Apps contenidas con proceso vivo, estén o no en pantalla.
+    @Published var guestProcesses = GuestProcessTable()
+    let guestHost = GuestHost()
     /// Icono de Inicio tocado mientras AppLoader firmaba o instalaba; se abre al terminar.
     var pendingShortcut: URL?
     @Published var lastExportedContainerBackupURL: URL?
@@ -464,6 +467,7 @@ final class AppViewModel: ObservableObject {
     // MARK: - Foreground Check
 
     func onAppBecameActive() {
+        forgetDeadGuests()
         syncSelfAppRecordAndVerifyCheckpoint()
         rescheduleAlertsAndBackground()
         ensureBundledAppsInstalled()

@@ -114,6 +114,7 @@ struct AppsTabView: View {
                                     activeCertSerial: vm.lastKnownCertSerial,
                                     isBusy: vm.isBusy,
                                     canLaunch: vm.liveProcessBundleId != nil,
+                                    isOpen: vm.guestPID(for: app) != nil,
                                     onOpenDetails: { selectedContainerForDetails = app },
                                     onLaunch: { vm.launchContainerApp(app) },
                                     onResign: { vm.resignContainerApp(app) }
@@ -228,6 +229,8 @@ struct AppsTabView: View {
                     backupURL: vm.lastExportedContainerBackupURL,
                     isBusy: vm.isBusy,
                     canLaunch: vm.liveProcessBundleId != nil,
+                    pid: vm.guestPID(for: app),
+                    onCloseGuest: { vm.closeGuest(app) },
                     onLaunch: {
                         selectedContainerForDetails = nil
                         vm.launchContainerApp(app)
@@ -602,6 +605,7 @@ private struct ContainerAppRow: View {
     let activeCertSerial: String?
     let isBusy: Bool
     let canLaunch: Bool
+    let isOpen: Bool
     let onOpenDetails: () -> Void
     let onLaunch: () -> Void
     let onResign: () -> Void
@@ -613,7 +617,7 @@ private struct ContainerAppRow: View {
     private var subtitle: String {
         if app.status.isError { return "No se pudo preparar" }
         if needsResign { return "Hay que volver a firmarla" }
-        return "Lista para abrir"
+        return isOpen ? "Abierta" : "Lista para abrir"
     }
 
     private var subtitleColor: Color {
@@ -801,6 +805,8 @@ private struct ContainerAppDetailSheet: View {
     let backupURL: URL?
     let isBusy: Bool
     let canLaunch: Bool
+    let pid: Int?
+    let onCloseGuest: () -> Void
     let onLaunch: () -> Void
     let onResign: () -> Void
     let onUpdateIpa: () -> Void
@@ -843,6 +849,12 @@ private struct ContainerAppDetailSheet: View {
                         Label("Abrir", systemImage: "play.fill")
                     }
                     .disabled(isBusy || !canLaunch || needsResign)
+
+                    if pid != nil {
+                        Button(role: .destructive, action: onCloseGuest) {
+                            Label("Cerrar", systemImage: "xmark.circle")
+                        }
+                    }
 
                     Button {
                         onResign()
@@ -939,6 +951,7 @@ private struct ContainerAppDetailSheet: View {
                         .font(.caption)
                     LabeledContent("Carpeta de datos", value: app.dataUUID)
                         .font(.caption)
+                    LabeledContent("Proceso", value: pid.map { "PID \($0)" } ?? "Cerrada")
                     LabeledContent("Grupo de Keychain", value: "#\(app.keychainGroupId)")
                     LabeledContent("Team ID", value: app.signedTeamId ?? "—")
                     LabeledContent("Certificado", value: app.signedCertSerial ?? "Sin firma")

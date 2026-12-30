@@ -166,19 +166,11 @@ struct RootTabView: View {
                 if let session = vm.activeGuestSession {
                     ContainerGuestRunnerView(
                         session: session,
+                        controller: vm.guestHost.controller(for: session.guest),
+                        pid: vm.guestProcesses[session.guest]?.pid,
                         bundleURL: vm.containerBundleURL(for: session.record),
-                        onClose: {
-                            // El aviso de salida del invitado anterior puede llegar cuando ya abrió otro.
-                            if vm.activeGuestSession?.id == session.id { vm.activeGuestSession = nil }
-                        },
-                        onStarted: { pid in vm.guestDidStart(session: session.id, pid: pid) },
-                        onErrorRecorded: { msg in
-                            vm.recordContainerRuntimeError(
-                                session: session.id,
-                                bundleFolderName: session.record.bundleFolderName,
-                                message: msg
-                            )
-                        }
+                        onHide: { vm.activeGuestSession = nil },
+                        onClose: { vm.closeGuest(session.record) }
                     )
                     .id(session.id)
                 }

@@ -33,7 +33,10 @@ extension AppViewModel {
     func reconcilePendingJournalOnLaunch() {
         guard let journal = pendingJournal else { return }
         if journal.modality == .container {
-            if let idx = containerApps.firstIndex(where: { $0.bundleId == journal.targetBundleId }) {
+            if let idx = containerApps.firstIndex(where: { app in
+                if let folder = journal.targetFolderName { return app.bundleFolderName == folder }
+                return app.bundleId == journal.targetBundleId
+            }) {
                 containerApps[idx].status = .interrupted(journal.stage)
                 containerApps[idx].lastError = "La operación «\(journal.operationKind)» se interrumpió en «\(journal.stage)». Puedes reimportar o refirmar sin perder tus datos."
             }
@@ -75,7 +78,7 @@ extension AppViewModel {
             self.errorMessage = report.container.blockingReason ?? "Este IPA no es compatible con el modo Contenedor."
             return
         }
-        let existing = containerApps.first(where: { $0.bundleId == meta.bundleId })
+        let existing = ContainerSlotAllocator.importTarget(bundleId: meta.bundleId, in: containerApps)
         importIPAToContainer(
             ipaPath: ipaURL.path,
             meta: meta,
@@ -141,7 +144,8 @@ extension AppViewModel {
                         targetName: meta.appName,
                         modality: .container,
                         stage: "auth",
-                        backupIpaPath: ipaPath
+                        backupIpaPath: ipaPath,
+                        targetFolderName: folderName
                     )
                     self.persistState()
                 }
@@ -158,6 +162,8 @@ extension AppViewModel {
                     return
                 }
 
+                if let existing { await self.stopGuest(existing) }
+
                 await MainActor.run {
                     self.progressValue = 0.28
                     self.progressStage = "\(meta.appName): abriendo el .ipa…"
@@ -167,7 +173,8 @@ extension AppViewModel {
                         targetName: meta.appName,
                         modality: .container,
                         stage: "extracting",
-                        backupIpaPath: ipaPath
+                        backupIpaPath: ipaPath,
+                        targetFolderName: folderName
                     )
                     self.persistState()
                 }
@@ -204,7 +211,8 @@ extension AppViewModel {
                         targetName: extracted.appName,
                         modality: .container,
                         stage: "patching_macho",
-                        backupIpaPath: ipaPath
+                        backupIpaPath: ipaPath,
+                        targetFolderName: folderName
                     )
                     self.persistState()
                 }
@@ -260,7 +268,8 @@ extension AppViewModel {
                         targetName: extracted.appName,
                         modality: .container,
                         stage: "signing_jitless",
-                        backupIpaPath: ipaPath
+                        backupIpaPath: ipaPath,
+                        targetFolderName: folderName
                     )
                     self.persistState()
                 }
@@ -413,7 +422,8 @@ extension AppViewModel {
             errorMessage = "Esa app ya no está en AppLoader. Quita su icono de tu pantalla de inicio, o instálala otra vez y agrega el icono nuevo."
             return
         }
-        if let active = activeGuestSession, active.record.dataUUID == record.dataUUID, active.isRunning {
+        if let active = activeGuestSession, active.record.dataUUID == record.dataUUID, active.error == nil,
+           guestProcesses[active.guest].map({ $0.pid.map(GuestHost.isAlive) ?? true }) == true {
             activeGuestSession?.showsHostMenu = false
             return
         }
@@ -430,24 +440,73 @@ extension AppViewModel {
             errorMessage = "Hay que volver a firmar \(record.appName). Toca Firmar en la lista y después abre su icono."
             return
         }
-        // Si había otra app contenida, esta la reemplaza (la vista anterior termina su proceso).
+        // Si había otra app contenida, queda abierta detrás.
         // Sin animación: desde su icono debe sentirse como abrir la app, no como entrar a AppLoader.
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) { launchContainerApp(record, showsHostMenu: false) }
     }
 
-    func guestDidStart(session id: UUID, pid: Int) {
-        guard let active = activeGuestSession, active.id == id else { return }
-        activeGuestSession?.pid = pid
-        if let idx = containerApps.firstIndex(where: { $0.bundleFolderName == active.record.bundleFolderName }),
-           case .error = containerApps[idx].status {
-            containerApps[idx].status = .ready
-            containerApps[idx].lastError = nil
-            persistState()
+    // MARK: - Invitados vivos
+
+    func guestPID(for record: ContainerAppRecord) -> Int? {
+        UUID(uuidString: record.dataUUID).flatMap { guestProcesses[$0]?.pid }
+    }
+
+    func closeGuest(_ record: ContainerAppRecord) {
+        guard let guest = UUID(uuidString: record.dataUUID) else { return }
+        if activeGuestSession?.guest == guest { activeGuestSession = nil }
+        endGuest(guest)
+    }
+
+    /// Cierra la app y espera a que su proceso salga, para poder tocar su bundle o sus datos.
+    func stopGuest(_ record: ContainerAppRecord) async {
+        guard let guest = UUID(uuidString: record.dataUUID) else { return }
+        closeGuest(record)
+        await guestHost.waitForExit(guest)
+    }
+
+    /// iOS puede terminar un invitado oculto para recuperar memoria: se olvida sin mostrar error.
+    func forgetDeadGuests() {
+        for guest in guestProcesses.dead(isAlive: GuestHost.isAlive) where guest != activeGuestSession?.guest {
+            endGuest(guest)
         }
     }
 
+    private func endGuest(_ guest: UUID) {
+        let entry = guestProcesses[guest]
+        if let entry { guestProcesses.didEnd(guest, launch: entry.launch) }
+        guestHost.close(guest, pid: entry?.pid)
+    }
+
+    private func handleGuestEvent(_ event: GuestSceneEvent, guest: UUID, launch: UUID, folder: String) {
+        switch event {
+        case .started(let pid, _):
+            guard guestProcesses.didStart(guest, launch: launch, pid: pid),
+                  let idx = containerApps.firstIndex(where: { $0.bundleFolderName == folder }),
+                  case .error = containerApps[idx].status else { return }
+            containerApps[idx].status = .ready
+            containerApps[idx].lastError = nil
+            persistState()
+        case .error(let message):
+            guard let entry = guestProcesses[guest], entry.launch == launch else { return }
+            endGuest(guest)
+            let visible = activeGuestSession?.id == launch
+            if visible { activeGuestSession?.error = message }
+            // Oculta y ya abierta: la terminó iOS, no es un fallo de la app.
+            guard visible || entry.pid == nil,
+                  let idx = containerApps.firstIndex(where: { $0.bundleFolderName == folder }) else { return }
+            containerApps[idx].lastError = message
+            containerApps[idx].status = .error(message)
+            persistState()
+        case .exited:
+            guard guestProcesses[guest]?.launch == launch else { return }
+            endGuest(guest)
+            if activeGuestSession?.id == launch { activeGuestSession = nil }
+        }
+    }
+
+    /// Muestra la app. Si su proceso vive se reutiliza tal como estaba; si no, se arranca uno.
     func launchContainerApp(_ record: ContainerAppRecord, showsHostMenu: Bool = true) {
         refreshLiveProcessDetection()
         guard ContainerHostBridge.isRuntimeCompiled else {
@@ -464,6 +523,18 @@ extension AppViewModel {
             self.errorMessage = "No se encontró el bundle de \(record.appName). Reimpórtalo para restaurarlo."
             return
         }
+        guard let guest = UUID(uuidString: record.dataUUID) else {
+            self.errorMessage = "La carpeta de datos de \(record.appName) no es válida. Vuelve a agregarla."
+            return
+        }
+        if guestHost.isClosing(guest) {
+            // Dos procesos sobre los mismos datos los dañarían: primero sale el anterior.
+            Task {
+                await guestHost.waitForExit(guest)
+                launchContainerApp(record, showsHostMenu: showsHostMenu)
+            }
+            return
+        }
         try? FileManager.default.createDirectory(at: dataURL, withIntermediateDirectories: true)
 
         if let idx = containerApps.firstIndex(where: { $0.bundleFolderName == record.bundleFolderName }) {
@@ -471,22 +542,24 @@ extension AppViewModel {
             persistState()
         }
 
-        self.activeGuestSession = ActiveGuestLaunchSession(
-            showsHostMenu: showsHostMenu,
-            record: record,
-            lcHomePath: lcHomeDir.path,
-            guestBundlePath: bundleURL.path,
-            guestDataPath: dataURL.path
-        )
-    }
-
-    func recordContainerRuntimeError(session id: UUID, bundleFolderName: String, message: String) {
-        if activeGuestSession?.id == id { activeGuestSession?.failed = true }
-        if let idx = containerApps.firstIndex(where: { $0.bundleFolderName == bundleFolderName }) {
-            containerApps[idx].lastError = message
-            containerApps[idx].status = .error(message)
-            persistState()
+        let invocation = guestProcesses.invoke(guest, isAlive: GuestHost.isAlive)
+        let launch = invocation.entry.launch
+        if case .started = invocation {
+            // Resto de un proceso que murió sin avisar.
+            guestHost.close(guest, pid: nil)
+            guestHost.prepare(
+                guest, record: record, lcHomePath: lcHomeDir.path,
+                bundlePath: bundleURL.path, dataPath: dataURL.path
+            ) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handleGuestEvent(event, guest: guest, launch: launch, folder: record.bundleFolderName)
+                }
+            }
+            guestProcesses.surplus(limit: GuestHost.limit, visible: guest).forEach(endGuest)
         }
+        activeGuestSession = ActiveGuestLaunchSession(
+            id: launch, guest: guest, record: record, showsHostMenu: showsHostMenu
+        )
     }
 
     func resignContainerApp(_ record: ContainerAppRecord) {
@@ -514,6 +587,8 @@ extension AppViewModel {
                     }
                     return
                 }
+
+                await self.stopGuest(record)
 
                 await MainActor.run {
                     self.progressValue = 0.6
@@ -575,6 +650,8 @@ extension AppViewModel {
         progressStage = "Respaldando \(record.appName)…"
 
         Task.detached { [dataURL, destZip] in
+            // Con la app abierta, sus bases de datos podrían copiarse a medias.
+            await self.stopGuest(record)
             var coordError: NSError?
             var copyError: Error?
             let coordinator = NSFileCoordinator()
@@ -606,21 +683,26 @@ extension AppViewModel {
     }
 
     func deleteContainerApp(_ record: ContainerAppRecord, deleteData: Bool) {
-        let bundleURL = containerBundleURL(for: record)
-        let dataURL = containerDataURL(for: record)
-        try? FileManager.default.removeItem(at: bundleURL)
-        if deleteData {
-            try? FileManager.default.removeItem(at: dataURL)
+        isBusy = true
+        progressStage = "Eliminando \(record.appName)…"
+        Task {
+            await stopGuest(record)
+            try? FileManager.default.removeItem(at: containerBundleURL(for: record))
+            if deleteData {
+                try? FileManager.default.removeItem(at: containerDataURL(for: record))
+            }
+            if let updated = try? store.removeContainerApp(bundleFolderName: record.bundleFolderName) {
+                containerApps = updated.containerApps
+            } else {
+                containerApps.removeAll { $0.bundleFolderName == record.bundleFolderName }
+            }
+            persistState()
+            isBusy = false
+            progressStage = ""
+            statusMessage = deleteData
+                ? "\(record.appName) y sus datos se eliminaron."
+                : "\(record.appName) se eliminó; sus datos se conservaron."
         }
-        if let updated = try? store.removeContainerApp(bundleFolderName: record.bundleFolderName) {
-            self.containerApps = updated.containerApps
-        } else {
-            self.containerApps.removeAll { $0.bundleFolderName == record.bundleFolderName }
-        }
-        persistState()
-        self.statusMessage = deleteData
-            ? "\(record.appName) y sus datos se eliminaron."
-            : "\(record.appName) se eliminó; sus datos se conservaron."
     }
 
     // MARK: - Diagnostics LC-04 (JIT-less) & LC-12 (Security Boundary Audit)

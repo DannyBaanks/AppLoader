@@ -38,6 +38,14 @@ public struct CatalogApp: Equatable, Identifiable, Sendable {
 }
 
 public enum AppCatalog {
+    /// Un tercero no puede ofrecer algo que reemplace una app nuestra y reciba sus datos.
+    public static func isOurs(_ bundleId: String) -> Bool {
+        let id = bundleId.lowercased()
+        return id.hasPrefix("dev.isyco.") || id.hasPrefix("dev.isypocket.")
+            || (apps + [appLoader]).map(\.bundleId).contains { $0.lowercased() == id }
+            || BundledAppCatalog.all.contains { $0.sourceBundleId.lowercased() == id }
+    }
+
     public static let appLoader = CatalogApp(
         name: "AppLoader", summary: "Esta app",
         repo: "DannyBaanks/AppLoader", bundleId: SelfUpdate.bundleID, allowsPrerelease: false

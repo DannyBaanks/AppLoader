@@ -123,6 +123,11 @@ struct RootTabView: View {
                         Text("\(Int(vm.progressValue * 100))%")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(ALColor.textSecondary)
+                        if let download = vm.downloadTask {
+                            Button("Cancelar") { download.cancel() }
+                                .font(.footnote.weight(.semibold))
+                                .frame(minHeight: ALSpacing.touchMin)
+                        }
                     }
                 }
                 .padding(ALSpacing.md)
@@ -133,7 +138,7 @@ struct RootTabView: View {
                 )
                 .padding(.horizontal, ALSpacing.lg)
                 .padding(.bottom, ALSpacing.xl * 2 + ALSpacing.md)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
             }
         }
         .overlay {
@@ -148,9 +153,12 @@ struct RootTabView: View {
                 AppLoaderSceneDelegate.launchURL = nil
                 curtain = vm.usesHomeIcons
             case .active:
-                // Un instante, por si detrás viene el enlace del icono.
                 Task {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    // Un instante, por si detrás viene el enlace del icono.
+                    if vm.leftHomeIconGuest || vm.activeGuestSession == nil {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                    vm.showLibraryAfterHomeIconGuest()
                     withAnimation(.easeOut(duration: 0.15)) { curtain = false }
                 }
             default:
@@ -176,6 +184,7 @@ struct RootTabView: View {
                         onClose: { vm.closeGuest(session.record) }
                     )
                     .id(session.id)
+                    if curtain && !session.showsHostMenu { GuestSplash(app: nil, bundleURL: nil) }
                 }
             }
             .modifier(ErrorAlert(vm: vm, inGuest: true))

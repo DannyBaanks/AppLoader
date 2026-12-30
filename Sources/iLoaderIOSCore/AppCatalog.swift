@@ -26,7 +26,11 @@ public struct CatalogApp: Equatable, Identifiable, Sendable {
 
     /// La firma añade el equipo al Bundle ID: `{bid}.{team}` o `XTL-{team}.{bid}`.
     public func matches(installedBundleId id: String) -> Bool {
-        id == bundleId || id.hasPrefix(bundleId + ".") || id.hasSuffix("." + bundleId)
+        Self.matches(installed: id, original: bundleId)
+    }
+
+    public static func matches(installed id: String, original: String) -> Bool {
+        id == original || id.hasPrefix(original + ".") || id.hasSuffix("." + original)
     }
 
     /// Nombre de la copia local. Lleva la huella para no pisar el `.ipa` de la versión instalada.

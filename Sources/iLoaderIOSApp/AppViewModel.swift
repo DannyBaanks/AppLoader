@@ -54,6 +54,11 @@ final class AppViewModel: ObservableObject {
     let guestHost = GuestHost()
     /// Icono de Inicio tocado mientras AppLoader firmaba o instalaba; se abre al terminar.
     var pendingShortcut: URL?
+    /// Se salió de una app abierta desde su icono de Inicio. Si AppLoader vuelve sin el enlace de un
+    /// icono, es que se abrió AppLoader: toca mostrar la biblioteca y no esa app.
+    private(set) var leftHomeIconGuest = false
+    /// Descarga en curso que se puede cancelar.
+    @Published var downloadTask: Task<Void, Never>?
     @Published var lastExportedContainerBackupURL: URL?
     @Published var jitlessDiagnostic: JITLessDiagnosticResult?
     @Published var securityAuditResult: LiveProcessSecurityAuditResult?
@@ -491,7 +496,30 @@ final class AppViewModel: ObservableObject {
         hasCheckedForegroundOnThisActivation = false
         hasCheckedBundledRestoreOnThisActivation = false
         rescheduleAlertsAndBackground()
+        noteLeavingHomeIconGuest()
     }
+
+    private func noteLeavingHomeIconGuest() {
+        leftHomeIconGuest = activeGuestSession?.showsHostMenu == false && !ScreenLock.isLocked
+        guard leftHomeIconGuest else { return }
+        Task {
+            // Con el botón lateral, iOS a veces anuncia el bloqueo un instante después.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if ScreenLock.isLocked { leftHomeIconGuest = false }
+        }
+    }
+
+    /// Las apps con icono propio no se quedan con AppLoader: siguen vivas, pero detrás.
+    func showLibraryAfterHomeIconGuest() {
+        guard leftHomeIconGuest else { return }
+        leftHomeIconGuest = false
+        guard activeGuestSession?.showsHostMenu == false else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { activeGuestSession = nil }
+    }
+
+    func didOpenHomeIcon() { leftHomeIconGuest = false }
 
     // MARK: - Pairing & Device Probe
 

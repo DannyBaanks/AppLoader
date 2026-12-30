@@ -69,6 +69,14 @@ enum RustBridge {
         return try ApiEnvelope<IpaMetadata>.decode(json)
     }
 
+    /// Copia a `destDir` los archivos del icono. Lista vacía: el `.ipa` no trae icono.
+    static func extractIcon(ipaPath: String, destDir: String) throws -> [String] {
+        let json = ipaPath.withCString { ipa in
+            destDir.withCString { takeString(iloader_extract_icon(ipa, $0)) }
+        }
+        return try ApiEnvelope<[String]>.decode(json)
+    }
+
     static func inspectPairing(path: String) throws -> PairingSummary {
         let json = path.withCString { takeString(iloader_inspect_pairing($0)) }
         return try ApiEnvelope<PairingSummary>.decode(json)

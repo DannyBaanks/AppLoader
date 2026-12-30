@@ -90,6 +90,7 @@ struct AppsTabView: View {
                             ForEach(visibleNativeApps) { app in
                                 NativeAppRow(
                                     app: app,
+                                    ipaPath: vm.existingIPA(app.ipaLocalPath),
                                     threshold: vm.renewalSettings.thresholdHours.timeInterval,
                                     isBusy: vm.isBusy,
                                     onOpenDetails: { selectedNativeForDetails = app },
@@ -551,6 +552,7 @@ private func friendlyRemaining(_ expiresAt: Date, now: Date = Date()) -> String 
 
 private struct NativeAppRow: View {
     let app: InstalledAppRecord
+    let ipaPath: String?
     let threshold: TimeInterval
     let isBusy: Bool
     let onOpenDetails: () -> Void
@@ -571,7 +573,7 @@ private struct NativeAppRow: View {
         HStack(spacing: ALSpacing.md) {
             Button(action: onOpenDetails) {
                 HStack(spacing: ALSpacing.md) {
-                    ALAppInitialsIcon(name: app.appName)
+                    AppIconView(name: app.appName, bundleId: app.bundleId, ipaPath: ipaPath, size: 48)
                     VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                         Text(app.appName)
                             .font(.body.weight(.medium))
@@ -630,7 +632,16 @@ private struct ContainerAppRow: View {
         HStack(spacing: ALSpacing.md) {
             Button(action: onOpenDetails) {
                 HStack(spacing: ALSpacing.md) {
-                    GuestIconView(app: app, bundleURL: bundleURL)
+                    GuestIconView(app: app, bundleURL: bundleURL, size: 48)
+                        .overlay(alignment: .bottomTrailing) {
+                            if isOpen {
+                                Circle()
+                                    .fill(ALColor.ok)
+                                    .frame(width: 12, height: 12)
+                                    .overlay(Circle().strokeBorder(ALColor.surface, lineWidth: 2))
+                                    .offset(x: 3, y: 3)
+                            }
+                        }
                     VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                         Text(app.appName)
                             .font(.body.weight(.medium))

@@ -56,9 +56,10 @@ private struct CatalogRow: View {
     var body: some View {
         HStack(spacing: ALSpacing.md) {
             if let inside {
-                GuestIconView(app: inside, bundleURL: vm.containerBundleURL(for: inside))
+                GuestIconView(app: inside, bundleURL: vm.containerBundleURL(for: inside), size: 48)
             } else {
-                ALAppInitialsIcon(name: app.name, size: 40)
+                AppIconView(name: app.name, bundleId: app.bundleId,
+                            ipaPath: vm.catalogNativeRecord(app).flatMap { vm.existingIPA($0.ipaLocalPath) }, size: 48)
             }
             VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                 Text(app.name)
@@ -98,49 +99,17 @@ private struct CatalogRow: View {
     private var action: some View {
         if let entry, entry.latest != nil {
             if entry.hasUpdate {
-                Button("Actualizar") { vm.getCatalogApp(app, for: outdatedPlaces(entry)) }
+                Button("Actualizar") { vm.getCatalogApp(app, for: entry.outdatedPlaces) }
             } else if !app.isAppLoader {
                 HStack(spacing: ALSpacing.sm) {
                     if let inside {
                         Button("Abrir") { vm.launchContainerApp(inside) }
                     }
-                    options(entry)
+                    CatalogGetMenu(name: app.name, container: entry.container, iPhone: entry.iPhone) {
+                        vm.getCatalogApp(app, for: [$0])
+                    }
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func options(_ entry: CatalogEntry) -> some View {
-        let isNew = entry.container == .notInstalled && entry.iPhone == .notInstalled
-        let installable = entry.container != .current || entry.iPhone != .current
-        if installable {
-            Menu {
-                if vm.isContainerRuntimeCompiled, entry.container != .current {
-                    Button(entry.container == .custom ? "Cambiar por la publicada en AppLoader" : "Abrir dentro de AppLoader") {
-                        vm.getCatalogApp(app, for: [.container])
-                    }
-                }
-                if entry.iPhone != .current {
-                    Button(entry.iPhone == .custom ? "Cambiar por la publicada en tu iPhone" : "Instalar en este iPhone") {
-                        vm.getCatalogApp(app, for: [.iPhone])
-                    }
-                }
-            } label: {
-                if isNew {
-                    Text("Obtener")
-                } else {
-                    Image(systemName: "ellipsis")
-                        .accessibilityLabel("Más opciones de \(app.name)")
-                }
-            }
-        }
-    }
-
-    private func outdatedPlaces(_ entry: CatalogEntry) -> [CatalogPlace] {
-        var places: [CatalogPlace] = []
-        if entry.container == .outdated { places.append(.container) }
-        if entry.iPhone == .outdated { places.append(.iPhone) }
-        return places
     }
 }

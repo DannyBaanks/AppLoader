@@ -2,19 +2,29 @@ import SwiftUI
 import UIKit
 import iLoaderIOSCore
 
-/// Icono de una app contenida: el que trae su `.app` o, si no trae ninguno, sus iniciales.
+/// Icono de una app contenida: el de su `.app`, el arte que incluye AppLoader o, sin ninguno, sus iniciales.
 @MainActor
 enum GuestIcon {
-    private static let cache = NSCache<NSString, UIImage>()
+    /// `nil` guardado: ya se buscó y no trae. Evita releer el disco en cada fila.
+    private static var cache: [String: UIImage?] = [:]
 
     static func bundled(for app: ContainerAppRecord, in bundleURL: URL) -> UIImage? {
         let stamp = app.lastSignedAt?.timeIntervalSince1970 ?? 0
-        let key = "\(app.bundleFolderName)|\(app.version)|\(stamp)" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        guard let image = load(from: bundleURL)
-                ?? (app.bundleId == "dev.isyco.isymusic" ? UIImage(named: "ISyMusic-180") : nil) else { return nil }
-        cache.setObject(image, forKey: key)
+        let key = "\(app.bundleFolderName)|\(app.version)|\(stamp)"
+        if let known = cache[key] { return known }
+        let image = load(from: bundleURL) ?? ownArt(for: app.bundleId)
+        cache[key] = .some(image)
         return image
+    }
+
+    /// Icono de nuestras apps cuyo `.ipa` puede no traerlo.
+    static func ownArt(for bundleId: String) -> UIImage? {
+        let art = [
+            ("dev.isyco.isymusic", "ISyMusic-180"),
+            ("dev.iyscode.movil", "ISyCodeMovil-180"),
+            (SelfUpdate.bundleID, "AppIcon"),
+        ]
+        return art.first { CatalogApp.matches(installed: bundleId, original: $0.0) }.flatMap { UIImage(named: $0.1) }
     }
 
     /// PNG cuadrado y opaco de 180 px, como los iconos de Inicio del iPhone.
@@ -42,7 +52,7 @@ enum GuestIcon {
         }
     }
 
-    private static func load(from bundleURL: URL) -> UIImage? {
+    nonisolated static func load(from bundleURL: URL) -> UIImage? {
         guard let info = NSDictionary(contentsOf: bundleURL.appendingPathComponent("Info.plist")) as? [String: Any] else {
             return nil
         }
@@ -66,12 +76,7 @@ struct GuestIconView: View {
 
     var body: some View {
         if let icon = GuestIcon.bundled(for: app, in: bundleURL) {
-            Image(uiImage: icon)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-                .accessibilityHidden(true)
+            IconImage(image: icon, size: size)
         } else {
             ALAppInitialsIcon(name: app.appName, size: size)
         }

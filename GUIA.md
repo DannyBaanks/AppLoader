@@ -34,6 +34,23 @@ En la pestaña **Instalar**:
    - **Abrir dentro de AppLoader:** extrae de forma atómica en `Documents/AppLoaderContainer`, parchea `MH_EXECUTE → MH_DYLIB` (sin tweaks) y firma con tu certificado activo en modo JIT-less.
    - **Más opciones → Solo firmar y exportar .ipa:** genera un `.ipa` firmado listo para compartir. Ahí mismo están **Más memoria para la app** y los **Detalles técnicos** (compatibilidad de cada modalidad).
 
+### Nuestras apps
+
+Debajo están las apps de ISyCo publicadas en GitHub (y AppLoader misma). Ninguna se instala sola.
+- **Obtener** deja elegir **Abrir dentro de AppLoader** o **Instalar en este iPhone**. **Actualizar** aparece cuando sale una versión nueva y conserva los datos.
+- Antes de firmar, AppLoader compara la huella SHA-256 del archivo con la que declara GitHub y descarta lo que no coincida.
+- **Qué se consulta:** al abrir AppLoader, como mucho cada 6 horas, se pregunta a la API pública de GitHub por las publicaciones de esos repositorios. No se envía tu cuenta. **Buscar cambios** lo repite en el momento.
+- Deja AppLoader abierta mientras descarga: si sales, iOS puede pausar o cortar la descarga. **Cancelar** está en la barra de progreso.
+
+### Más bibliotecas (de otros autores)
+
+**Más bibliotecas** ofrece catálogos en formato AltStore/SideStore: PokeMMO, UTM, DolphiniOS, Provenance, AltStore y la comunidad de SideStore, o el que agregues por enlace `https`.
+- Empiezan **apagadas** y no se consultan hasta que tocas **Activar** y confirmas. ISyCo no hace ni revisa esas apps.
+- Al activar una, AppLoader consulta su dominio y los sitios donde guarda sus iconos, solo cuando abres esa biblioteca.
+- Muchas no publican huella: ahí solo se comprueba que el `.ipa` sea la app que dice la lista (mismo Bundle ID). La fila lo indica.
+- No se muestran las de pago por Patreon, las que no sirven en tu iOS ni las que intenten usar el Bundle ID de una app nuestra.
+- Para apagarla: deslízala a la izquierda, o usa el menú **…** dentro de ella. Las apps que ya tengas se quedan.
+
 ## 4. Biblioteca unificada y gestión de Contenedores
 
 En la pestaña **Apps**:
@@ -42,6 +59,8 @@ En la pestaña **Apps**:
 - **Deslizar a la izquierda:** en las nativas sale **Quitar** (solo la saca de la lista; no la desinstala del iPhone) y en las contenidas **Eliminar** (con opción de conservar sus datos). Siempre pide confirmar. AppLoader misma no se puede quitar.
 - **Dentro de AppLoader (contenidas):** cada fila muestra si está lista y el botón **Abrir** (dentro de `LiveProcess`) o **Firmar** si hay que refirmarla. Toca la fila para **Volver a firmar**, **Actualizar con otro .ipa** (conserva datos), **Respaldar sus datos (.zip)** o **Eliminar** (con opción de conservar o borrar datos).
 - **Varias abiertas a la vez:** en el botón flotante, **Volver a AppLoader** deja la app viva y su fila dice **Abierta**; al volver a abrirla, desde la lista o desde su icono de Inicio, aparece el mismo proceso sin pantalla de carga. **Cerrar** la termina. Quedan vivas hasta 3: al abrir otra se cierra la que llevas más tiempo sin usar. iOS también puede cerrar una oculta si le falta memoria.
+- **Saltar entre apps:** el botón flotante también muestra **Ir a…** con las otras apps abiertas. Arrástralo para moverlo: se pega al borde más cercano y recuerda su lugar.
+- **Icono propio en Inicio:** en los detalles de la app, **Agregar a Inicio**. Ese icono abre siempre su app y el icono de AppLoader abre siempre tu biblioteca; al volver a AppLoader, la app sigue viva detrás. En el selector de apps comparten una sola tarjeta, la de AppLoader, y al tocarla sale la biblioteca. Si solo bloqueas el iPhone, al desbloquear sigues en la app.
 - **Se cierran solas** antes de volver a firmarlas, actualizarlas, respaldarlas o eliminarlas, para no dañar sus datos.
 
 ## 5. Apps incluidas (p. ej. WebDriverAgent)

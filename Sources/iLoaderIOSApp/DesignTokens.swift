@@ -142,10 +142,14 @@ struct ALSectionHeader: View {
     }
 }
 
-/// Icono neutro con iniciales para filas de apps (no hay icono real del bundle en la biblioteca).
+/// Último recurso cuando la app no trae icono: sus iniciales sobre un tono fijo por nombre.
 struct ALAppInitialsIcon: View {
     let name: String
     var size: CGFloat = 40
+
+    static func hue(of name: String) -> Double {
+        Double(name.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value } % 360) / 360
+    }
 
     static func initials(of name: String) -> String {
         let words = name
@@ -159,9 +163,12 @@ struct ALAppInitialsIcon: View {
     var body: some View {
         Text(Self.initials(of: name))
             .font(.system(size: size * 0.36, weight: .semibold))
-            .foregroundStyle(ALColor.textPrimary)
+            .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(ALColor.surfaceMuted, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+            .background(
+                Color(hue: Self.hue(of: name), saturation: 0.55, brightness: 0.55).gradient,
+                in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+            )
             .accessibilityHidden(true)
     }
 }

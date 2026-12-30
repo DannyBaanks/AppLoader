@@ -141,7 +141,7 @@ struct GuestShortcutGuide: View {
         case .install:
             return "Está arriba a la derecha. Escribe el código de tu iPhone y vuelve a tocar Instalar. Dirá «No firmado» porque lo creó AppLoader aquí mismo."
         case .done:
-            return "Toca el icono y se abre directo. Para volver a AppLoader, deja presionado su icono y toca Volver a AppLoader."
+            return "Toca el icono y se abre directo. El icono de AppLoader sigue abriendo tu biblioteca, y la app se queda abierta detrás."
         }
     }
 

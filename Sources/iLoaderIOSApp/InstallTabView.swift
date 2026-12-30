@@ -6,6 +6,7 @@ import iLoaderIOSCore
 /// Exportar firmado, más memoria y los detalles técnicos quedan en «Más opciones».
 struct InstallTabView: View {
     @EnvironmentObject private var vm: AppViewModel
+    @StateObject private var libraries = LibraryCatalog()
     @State private var showIpaPicker = false
 
     private var ipaContentTypes: [UTType] {
@@ -38,6 +39,7 @@ struct InstallTabView: View {
                     }
 
                     CatalogSection()
+                    librariesLink
 
                     Text("Instala solo apps propias o que tengas permiso de modificar. Las apps con DRM de la App Store no se pueden firmar.")
                         .font(.footnote)
@@ -92,11 +94,49 @@ struct InstallTabView: View {
         .padding(.vertical, ALSpacing.lg)
     }
 
+    // MARK: - Bibliotecas de otros autores
+
+    private var librariesLink: some View {
+        NavigationLink {
+            LibrariesView(libraries: libraries)
+        } label: {
+            HStack(spacing: ALSpacing.md) {
+                Image(systemName: "books.vertical")
+                    .font(.title3)
+                    .foregroundStyle(ALColor.accent)
+                    .frame(width: 44)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: ALSpacing.xxs) {
+                    Text("Más bibliotecas")
+                        .foregroundStyle(ALColor.textPrimary)
+                    Text(libraries.active.isEmpty
+                         ? "De otros autores. Tú decides cuáles activar."
+                         : libraries.active.map(\.name).joined(separator: ", "))
+                        .font(.caption)
+                        .foregroundStyle(ALColor.textSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: ALSpacing.sm)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(ALColor.textSecondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, ALSpacing.lg)
+            .padding(.vertical, ALSpacing.md)
+            .background(ALColor.surface, in: ALShape.card)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - App elegida
 
     private func selectedAppCard(_ meta: IpaMetadata) -> some View {
         HStack(spacing: ALSpacing.md) {
-            ALAppInitialsIcon(name: meta.appName, size: 52)
+            AppIconView(name: meta.appName, bundleId: meta.bundleId, ipaPath: vm.selectedIpaURL?.path, size: 60)
             VStack(alignment: .leading, spacing: ALSpacing.xxs) {
                 Text(meta.appName)
                     .font(.headline)

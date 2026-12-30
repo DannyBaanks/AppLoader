@@ -418,6 +418,7 @@ extension AppViewModel {
     func openGuestShortcut(_ url: URL) {
         guard GuestShortcut.target(url) != nil else { return }
         UserDefaults.standard.set(true, forKey: "usesHomeIcons")
+        didOpenHomeIcon()
         guard let record = guest(for: url) else {
             errorMessage = "Esa app ya no está en AppLoader. Quita su icono de tu pantalla de inicio, o instálala otra vez y agrega el icono nuevo."
             return

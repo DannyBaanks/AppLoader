@@ -96,6 +96,8 @@ struct ContainerGuestRunnerView: View {
                         .animation(.easeOut(duration: 0.6), value: handleDimmed)
                         .position(handleAt(handleDrag, in: area.size))
                 }
+                // El teclado no lo empuja ni cambia la altura guardada.
+                .ignoresSafeArea(.keyboard)
             }
         }
         .background(Color.black.ignoresSafeArea())

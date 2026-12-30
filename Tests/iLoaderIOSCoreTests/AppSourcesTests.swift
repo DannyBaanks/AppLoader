@@ -82,6 +82,19 @@ final class AppSourcesTests: XCTestCase {
         XCTAssertEqual(new.status(installedFile: "", in: source), .custom)
     }
 
+    func testInstalledMatchOnlyIgnoresTheSigningTeam() throws {
+        let json = """
+        {"apps":[{"name":"UTM","bundleIdentifier":"com.utmapp.UTM","version":"1","downloadURL":"https://example.com/a.ipa"}]}
+        """
+        let app = try XCTUnwrap(SourceListing.parse(Data(json.utf8), iOSVersion: "18.0").apps.first)
+        for id in ["com.utmapp.UTM", "com.utmapp.UTM.P6WK54T96J", "XTL-P6WK54T96J.com.utmapp.UTM"] {
+            XCTAssertTrue(app.matches(installedBundleId: id), id)
+        }
+        for id in ["com.utmapp.UTM.SE", "com.utmapp.UTM.SE.P6WK54T96J", "com.utmapp.UTM-SE", "otra.com.utmapp.UTM"] {
+            XCTAssertFalse(app.matches(installedBundleId: id), id)
+        }
+    }
+
     func testLinks() {
         XCTAssertEqual(LibrarySource.parseLink(" example.com/apps.json ")?.absoluteString, "https://example.com/apps.json")
         XCTAssertEqual(LibrarySource.parseLink("altstore://source?url=https://example.com/a.json")?.host, "example.com")

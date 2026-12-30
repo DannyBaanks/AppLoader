@@ -117,6 +117,18 @@ public struct SourceApp: Equatable, Identifiable, Sendable {
         minOS = release.minOS
     }
 
+    /// Más estricto que en nuestras apps: `com.utmapp.UTM` no es `com.utmapp.UTM.otra`.
+    /// El equipo que añade la firma tiene siempre diez letras mayúsculas o números.
+    public func matches(installedBundleId id: String) -> Bool {
+        func isTeam(_ text: Substring) -> Bool {
+            text.count == 10 && text.allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber) }
+        }
+        if id == bundleId { return true }
+        if id.hasPrefix(bundleId + ".") { return isTeam(id.dropFirst(bundleId.count + 1)) }
+        return id.hasPrefix("XTL-") && id.hasSuffix("." + bundleId)
+            && isTeam(id.dropFirst(4).dropLast(bundleId.count + 1))
+    }
+
     /// Prefijo de las copias locales de esta app bajadas de esa biblioteca.
     public func filePrefix(in source: LibrarySource) -> String {
         Self.filePrefix + bundleId + "-" + Self.mark(source.id) + "-"

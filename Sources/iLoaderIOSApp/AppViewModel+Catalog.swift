@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import UIKit
 import iLoaderIOSCore
@@ -16,6 +15,9 @@ struct CatalogEntry: Equatable {
 
     var latest: CatalogRelease? { releases.first }
     var hasUpdate: Bool { container == .outdated || iPhone == .outdated }
+    var outdatedPlaces: [CatalogPlace] {
+        (container == .outdated ? [.container] : []) + (iPhone == .outdated ? [.iPhone] : [])
+    }
 }
 
 // MARK: - Nuestras apps, desde los Releases de GitHub
@@ -81,75 +83,118 @@ extension AppViewModel {
 
     /// Baja la última publicación, comprueba que sea la que GitHub declara y la firma con tu cuenta.
     func getCatalogApp(_ app: CatalogApp, for places: [CatalogPlace]) {
-        guard !isBusy, let release = catalog[app.id]?.latest else { return }
-        isBusy = true
-        progressValue = 0.05
-        progressStage = "\(app.name): descargando…"
-        Task {
-            let result: Result<(URL, IpaMetadata), Error>
-            do { result = .success(try await downloadCatalogIPA(app, release)) } catch { result = .failure(error) }
-            isBusy = false
-            progressValue = 0
-            progressStage = ""
-
-            switch result {
-            case .failure(let error):
-                errorMessage = "No se pudo descargar \(app.name). \(ErrorTranslator.humanize(error.localizedDescription))"
-            case .success(let (file, meta)):
-                if app.isAppLoader {
-                    attachSelfIPA(from: file)
-                    return
-                }
-                let report = IpaCompatibilityReport.evaluate(
-                    meta: meta, deviceIOSVersion: UIDevice.current.systemVersion)
-                for place in places {
-                    switch place {
-                    case .container:
-                        guard report.container.supported else { errorMessage = report.container.blockingReason; continue }
-                        importIPAToContainer(ipaPath: file.path, meta: meta, preservingExisting: catalogContainerRecord(app))
-                    case .iPhone:
-                        guard report.native.supported else { errorMessage = report.native.blockingReason; continue }
-                        installIPA(ipaPath: file.path, meta: meta,
-                                   increasedMemoryLimit: catalogNativeRecord(app)?.increasedMemoryLimit ?? false)
-                    }
-                }
+        guard let release = catalog[app.id]?.latest else { return }
+        let download = CatalogDownload(
+            name: app.name, url: release.downloadURL, fileName: app.fileName(for: release),
+            bundleId: app.bundleId, sha256: release.sha256, sizeBytes: release.sizeBytes)
+        fetch(download) { [self] file, meta in
+            if app.isAppLoader {
+                attachSelfIPA(from: file)
+            } else {
+                put(file, meta, in: places, inside: catalogContainerRecord(app), native: catalogNativeRecord(app))
             }
         }
     }
 
-    private func downloadCatalogIPA(_ app: CatalogApp, _ release: CatalogRelease) async throws -> (URL, IpaMetadata) {
-        let dest = ipasDir.appendingPathComponent(app.fileName(for: release))
-        if await fingerprint(ofIPA: dest.path) != release.sha256 {
-            let (temp, response) = try await URLSession.shared.download(from: release.downloadURL)
-            defer { try? FileManager.default.removeItem(at: temp) }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                throw CoreError.validation("GitHub no entregó el archivo. Inténtalo más tarde.")
-            }
-            guard await fingerprint(ofIPA: temp.path) == release.sha256 else {
-                throw CoreError.validation("El archivo no coincide con el publicado y se descartó.")
-            }
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.moveItem(at: temp, to: dest)
+    // MARK: Bibliotecas de otros autores
+
+    func libraryEntry(_ app: SourceApp, in source: LibrarySource) -> CatalogEntry {
+        CatalogEntry(
+            container: app.status(installedFile: libraryContainerRecord(app)?.sourceIpaBackupPath, in: source),
+            iPhone: app.status(installedFile: libraryNativeRecord(app)?.ipaLocalPath, in: source))
+    }
+
+    func libraryContainerRecord(_ app: SourceApp) -> ContainerAppRecord? {
+        ContainerSlotAllocator.importTarget(bundleId: app.bundleId, in: containerApps)
+    }
+
+    func libraryNativeRecord(_ app: SourceApp) -> InstalledAppRecord? {
+        installedApps.first { app.matches(installedBundleId: $0.bundleId) }
+    }
+
+    func getLibraryApp(_ app: SourceApp, from source: LibrarySource, for places: [CatalogPlace]) {
+        let download = CatalogDownload(
+            name: app.name, url: app.downloadURL, fileName: app.fileName(in: source),
+            bundleId: app.bundleId, sha256: app.sha256, sizeBytes: app.sizeBytes)
+        fetch(download) { [self] file, meta in
+            put(file, meta, in: places, inside: libraryContainerRecord(app), native: libraryNativeRecord(app))
         }
-        let meta = try RustBridge.inspectIPA(path: dest.path)
-        guard meta.bundleId == app.bundleId else {
-            try? FileManager.default.removeItem(at: dest)
-            throw CoreError.validation("El archivo contiene otra app (\(meta.bundleId)) y se descartó.")
+    }
+
+    // MARK: Descarga y colocación
+
+    /// Ruta actual de un `.ipa` guardado: iOS cambia la carpeta de la app al actualizarla.
+    func existingIPA(_ path: String) -> String? {
+        guard !path.isEmpty else { return nil }
+        if FileManager.default.fileExists(atPath: path) { return path }
+        let moved = ipasDir.appendingPathComponent((path as NSString).lastPathComponent).path
+        return FileManager.default.fileExists(atPath: moved) ? moved : nil
+    }
+
+    private func fetch(_ download: CatalogDownload, then use: @escaping (URL, IpaMetadata) -> Void) {
+        guard !isBusy else { return }
+        isBusy = true
+        progressValue = 0
+        progressStage = "\(download.name): descargando…"
+        downloadTask = Task {
+            let result: Result<(URL, IpaMetadata), Error>
+            do {
+                result = .success(try await download.run(into: ipasDir) { [weak self] fraction in
+                    self?.progressValue = Float(fraction)
+                })
+            } catch {
+                result = .failure(error)
+            }
+            let wasCancelled = Task.isCancelled
+            downloadTask = nil
+            isBusy = false
+            progressValue = 0
+            progressStage = ""
+            switch result {
+            case .success(let (file, meta)):
+                if !wasCancelled { use(file, meta) }
+            case .failure(let error):
+                if wasCancelled || (error as? URLError)?.code == .cancelled { return }
+                errorMessage = "No se pudo descargar \(download.name). \(ErrorTranslator.humanize(error.localizedDescription))"
+            }
         }
-        return (dest, meta)
+    }
+
+    private func put(_ file: URL, _ meta: IpaMetadata, in places: [CatalogPlace],
+                     inside: ContainerAppRecord?, native: InstalledAppRecord?) {
+        let report = IpaCompatibilityReport.evaluate(meta: meta, deviceIOSVersion: UIDevice.current.systemVersion)
+        for place in places {
+            switch place {
+            case .container:
+                guard report.container.supported else { errorMessage = report.container.blockingReason; continue }
+                importIPAToContainer(ipaPath: file.path, meta: meta, preservingExisting: inside)
+            case .iPhone:
+                guard report.native.supported else { errorMessage = report.native.blockingReason; continue }
+                installIPA(ipaPath: file.path, meta: meta, increasedMemoryLimit: native?.increasedMemoryLimit ?? false)
+            }
+        }
     }
 
     /// Borra descargas del catálogo que ya no usa ninguna app; cada actualización deja la anterior.
     private func removeUnusedCatalogFiles() {
         guard !isBusy else { return }
-        let used = Set((containerApps.map(\.sourceIpaBackupPath) + installedApps.map(\.ipaLocalPath))
-            .map { ($0 as NSString).lastPathComponent })
+        let paths = containerApps.map(\.sourceIpaBackupPath) + installedApps.map(\.ipaLocalPath)
+            + [pendingJournal?.backupIpaPath, selectedIpaURL?.path].compactMap { $0 }
+        let used = Set(paths.map { ($0 as NSString).lastPathComponent })
         for app in AppCatalog.apps + [AppCatalog.appLoader] {
             let current = catalog[app.id]?.latest.map(app.fileName(for:))
             let files = (try? FileManager.default.contentsOfDirectory(atPath: ipasDir.path)) ?? []
             for file in files where file.hasPrefix(app.filePrefix) && !used.contains(file) && file != current {
                 try? FileManager.default.removeItem(at: ipasDir.appendingPathComponent(file))
             }
+        }
+        let recent = Date().addingTimeInterval(-3600)
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: ipasDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.lastPathComponent.hasPrefix(SourceApp.filePrefix) && !used.contains(file.lastPathComponent) {
+            guard let saved = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  saved < recent else { continue }
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -165,15 +210,7 @@ extension AppViewModel {
     }
 
     private func fingerprint(ofIPA path: String?) async -> String? {
-        guard let path, !path.isEmpty else { return nil }
-        return await Task.detached {
-            guard let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return nil }
-            defer { try? file.close() }
-            var hash = SHA256()
-            do {
-                while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
-            } catch { return nil }
-            return hash.finalize().map { String(format: "%02x", $0) }.joined()
-        }.value
+        guard let path = path.flatMap(existingIPA) else { return nil }
+        return await FileFingerprint.sha256(of: URL(fileURLWithPath: path))
     }
 }

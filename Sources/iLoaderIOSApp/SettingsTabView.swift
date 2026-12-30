@@ -372,7 +372,7 @@ struct AdvancedSettingsView: View {
 
                 if let audit = vm.securityAuditResult {
                     VStack(alignment: .leading, spacing: ALSpacing.xs) {
-                        Text(audit.allSecurityBoundariesHold ? "LC-12 PASS (PID \(audit.childPid))" : "LC-12 REVISAR")
+                        Text(audit.allSecurityBoundariesHold ? "LC-12 PASS (PID \(String(audit.childPid)))" : "LC-12 REVISAR")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(audit.allSecurityBoundariesHold ? ALColor.textPrimary : ALColor.attention)
                         LabeledContent("Extensión disponible", value: audit.extensionAvailable ? "Sí" : "No")

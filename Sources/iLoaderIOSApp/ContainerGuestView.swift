@@ -95,7 +95,7 @@ struct ContainerGuestRunnerView: View {
             Button("Cerrar \(session.record.appName)", role: .destructive, action: onClose)
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text(pid.map { "Si vuelves a AppLoader, sigue abierta (PID \($0))." } ?? "Todavía está abriendo.")
+            Text(pid.map { "Si vuelves a AppLoader, sigue abierta (PID \(String($0)))." } ?? "Todavía está abriendo.")
         }
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
